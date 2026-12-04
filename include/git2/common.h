@@ -259,8 +259,29 @@ typedef enum {
 	GIT_OPT_GET_USER_AGENT_PRODUCT,
 	GIT_OPT_ADD_SSL_X509_CERT,
 	GIT_OPT_GET_PACK_MAX_OBJECT_SIZE,
-	GIT_OPT_SET_PACK_MAX_OBJECT_SIZE
+	GIT_OPT_SET_PACK_MAX_OBJECT_SIZE,
+	GIT_OPT_SET_SSH_HOSTKEY_HOOKS
 } git_libgit2_opt_t;
+
+/**
+ * Called before the SSH handshake with libssh2 to choose which host key the
+ * server presents, with the LIBSSH2_SESSION to read libssh2's own order from.
+ * Writes a comma separated list of host key methods for
+ * libssh2_session_method_pref into prefs, at most prefs_len bytes including
+ * the terminating zero, and returns 1, or returns 0 to keep the order of the
+ * known_hosts file or libssh2's own. Only asked when known_hosts gives none.
+ */
+typedef int GIT_CALLBACK(git_ssh_hostkey_preference_cb)(
+	char *prefs, size_t prefs_len, void *session, const char *host, int port, void *payload);
+
+/**
+ * Called once an SSH connection is authenticated and its channel open, before
+ * the git command is sent, with the LIBSSH2_SESSION in blocking mode. This is
+ * when the host keys OpenSSH announces after login can be read and proven.
+ * It cannot fail the transfer.
+ */
+typedef void GIT_CALLBACK(git_ssh_connected_cb)(
+	void *session, const char *host, int port, void *payload);
 
 /**
  * Set or query a library global option
@@ -574,6 +595,12 @@ typedef enum {
  *      > Set the maximum size of an object that libgit2 will allow in
  *      > a pack file when downloading a pack file from a remote.
  *      > The default is 2 GiB.
+ *
+ *   opts(GIT_OPT_SET_SSH_HOSTKEY_HOOKS, git_ssh_hostkey_preference_cb preference,
+ *        git_ssh_connected_cb connected, void *payload)
+ *      > Sets callbacks for SSH host keys over libssh2, either of them NULL,
+ *      > for all connections: one choosing the host key preference before
+ *      > the handshake and one called once the connection is set up.
  *
  * @param option Option key
  * @return 0 on success, <0 on failure

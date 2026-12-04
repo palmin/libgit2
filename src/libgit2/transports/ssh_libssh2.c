@@ -29,6 +29,9 @@ extern void cocoa_socket_free(void** context);
 #define OWNING_SUBTRANSPORT(s) ((ssh_subtransport *)(s)->parent.subtransport)
 
 extern int git_socket_stream__timeout;
+extern git_ssh_hostkey_preference_cb git_ssh__hostkey_preference;
+extern git_ssh_connected_cb git_ssh__connected;
+extern void *git_ssh__hostkey_payload;
 
 static const char cmd_uploadpack[] = "git-upload-pack";
 static const char cmd_receivepack[] = "git-receive-pack";
@@ -598,6 +601,18 @@ static int _git_ssh_session_create(
 			ssh_error(s, "failed to set hostkey preference");
 			goto on_error;
 		}
+	} else if (git_ssh__hostkey_preference) {
+		/* the application's preference, such as a host key it has learned;
+		   a list libssh2 refuses leaves its own order rather than failing */
+		char hook_prefs[1024] = { 0 };
+		if (git_ssh__hostkey_preference(hook_prefs, sizeof(hook_prefs), s, hostname, port,
+		                                git_ssh__hostkey_payload) == 1) {
+			hook_prefs[sizeof(hook_prefs) - 1] = '\0';
+			git_trace(GIT_TRACE_DEBUG, "SSH: Setting hostkey preference: %s", hook_prefs);
+			do {
+				rc = libssh2_session_method_pref(s, LIBSSH2_METHOD_HOSTKEY, hook_prefs);
+			} while (LIBSSH2_ERROR_EAGAIN == rc);
+		}
 	}
 	git_str_dispose(&prefs);
 
@@ -751,6 +766,12 @@ static int check_certificate(
 #ifdef LIBSSH2_HOSTKEY_TYPE_ED25519
 		case LIBSSH2_HOSTKEY_TYPE_ED25519:
 			cert.raw_type = GIT_CERT_SSH_RAW_TYPE_KEY_ED25519;
+			break;
+#endif
+
+#ifdef LIBSSH2_HOSTKEY_TYPE_MLDSA44_ED25519
+		case LIBSSH2_HOSTKEY_TYPE_MLDSA44_ED25519:
+			cert.raw_type = GIT_CERT_SSH_RAW_TYPE_KEY_MLDSA44_ED25519;
 			break;
 #endif
 		default:
@@ -955,6 +976,11 @@ static int _git_ssh_setup_conn(
 	s->channel = channel;
 
 	git_trace(GIT_TRACE_DEBUG, "SSH: SSH channel opened successfully");
+
+	/* opening the channel read past the host keys OpenSSH announces after
+	   login, which the application can now prove and learn */
+	if (git_ssh__connected)
+		git_ssh__connected(session, s->url.host, port, git_ssh__hostkey_payload);
 
 	t->current_stream = s;
 

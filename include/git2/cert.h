@@ -99,7 +99,9 @@ typedef enum {
 	/** The raw key is a ECDSA 521 key. */
 	GIT_CERT_SSH_RAW_TYPE_KEY_ECDSA_521 = 5,
 	/** The raw key is a ED25519 key. */
-	GIT_CERT_SSH_RAW_TYPE_KEY_ED25519 = 6
+	GIT_CERT_SSH_RAW_TYPE_KEY_ED25519 = 6,
+	/** The raw key is an ssh-mldsa44-ed25519 key (OpenSSH 10.6). */
+	GIT_CERT_SSH_RAW_TYPE_KEY_MLDSA44_ED25519 = 7
 } git_cert_ssh_raw_type_t;
 
 /**

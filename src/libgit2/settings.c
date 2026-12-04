@@ -55,6 +55,11 @@ char *git__user_agent;
 char *git__user_agent_product;
 char *git__ssl_ciphers;
 
+/* host key callbacks of the libssh2 transport */
+git_ssh_hostkey_preference_cb git_ssh__hostkey_preference;
+git_ssh_connected_cb git_ssh__connected;
+void *git_ssh__hostkey_payload;
+
 static void settings_global_shutdown(void)
 {
 	git__free(git__user_agent);
@@ -464,6 +469,12 @@ int git_libgit2_opts(int key, ...)
 				git_socket_stream__timeout = timeout;
 			}
 		}
+		break;
+
+	case GIT_OPT_SET_SSH_HOSTKEY_HOOKS:
+		git_ssh__hostkey_preference = va_arg(ap, git_ssh_hostkey_preference_cb);
+		git_ssh__connected = va_arg(ap, git_ssh_connected_cb);
+		git_ssh__hostkey_payload = va_arg(ap, void *);
 		break;
 
 	default:
