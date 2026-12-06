@@ -806,9 +806,25 @@ static int check_certificate(
 
 	if (check_cb != NULL) {
 		git_cert_hostkey *cert_ptr = &cert;
+		git_str host_name = GIT_STR_INIT;
 
-		error = check_cb((git_cert *)cert_ptr, cert_valid, host,
-			         check_cb_payload);
+		/*
+		 * A host key belongs to one SSH server, so the callback gets the
+		 * port with the host unless it is the default, the way known_hosts
+		 * writes it: [host]:port
+		 */
+		if (port > 0 && port != 22)
+			error = git_str_printf(&host_name, "[%s]:%d", host, port);
+		else
+			error = git_str_puts(&host_name, host);
+		if (error < 0) {
+			git_str_dispose(&host_name);
+			return error;
+		}
+
+		error = check_cb((git_cert *)cert_ptr, cert_valid,
+		                 git_str_cstr(&host_name), check_cb_payload);
+		git_str_dispose(&host_name);
 
 		if (error == 0)
 			cert_valid = 1;

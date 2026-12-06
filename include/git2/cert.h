@@ -63,7 +63,9 @@ struct git_cert {
  * @param cert The host certificate
  * @param valid Whether the libgit2 checks (OpenSSL or WinHTTP) think
  * this certificate is valid
- * @param host Hostname of the host libgit2 connected to
+ * @param host Hostname of the host libgit2 connected to; for SSH on another
+ * port than 22 it is followed by the port as known_hosts writes it,
+ * [host]:port, as each port can have a server with host keys of its own
  * @param payload Payload provided by the caller
  * @return 0 to proceed with the connection, < 0 to fail the connection
  *         or > 0 to indicate that the callback refused to act and that
