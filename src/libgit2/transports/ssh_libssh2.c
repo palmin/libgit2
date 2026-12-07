@@ -57,6 +57,7 @@ typedef struct {
 } ssh_subtransport;
 
 static int list_auth_methods(int *out, LIBSSH2_SESSION *session, const char *username);
+static int auth_methods_after_failure(int *out, LIBSSH2_SESSION *session, const char *username);
 
 static void ssh_error(LIBSSH2_SESSION *session, const char *errmsg)
 {
@@ -967,8 +968,8 @@ static int _git_ssh_setup_conn(
 		error = _git_ssh_authenticate_session(session, cred);
 
 		if (error == GIT_EAUTH) {
-			/* refresh auth methods */
-			if ((error = list_auth_methods(&auth_methods, session, s->url.username)) < 0)
+			/* refresh auth methods, from the server's reply when there is one */
+			if ((error = auth_methods_after_failure(&auth_methods, session, s->url.username)) < 0)
 				goto done;
 			else
 				error = GIT_EAUTH;
@@ -1120,20 +1121,11 @@ static void _ssh_free(git_smart_subtransport *subtransport)
 #define SSH_AUTH_PASSWORD "password"
 #define SSH_AUTH_KEYBOARD_INTERACTIVE "keyboard-interactive"
 
-static int list_auth_methods(int *out, LIBSSH2_SESSION *session, const char *username)
+static void parse_auth_methods(int *out, const char *list)
 {
-	const char *list, *ptr;
+	const char *ptr;
 
 	*out = 0;
-
-	list = libssh2_userauth_list(session, username,
-			(unsigned int)strlen(username));
-
-	/* either error, or the remote accepts NONE auth, which is bizarre, let's punt */
-	if (list == NULL && !libssh2_userauth_authenticated(session)) {
-		ssh_error(session, "remote rejected authentication");
-		return GIT_EAUTH;
-	}
 
 	ptr = list;
 	while (ptr) {
@@ -1165,7 +1157,42 @@ static int list_auth_methods(int *out, LIBSSH2_SESSION *session, const char *use
 		/* Skip it if we don't know it */
 		ptr = strchr(ptr, ',');
 	}
+}
 
+static int list_auth_methods(int *out, LIBSSH2_SESSION *session, const char *username)
+{
+	const char *list;
+
+	*out = 0;
+
+	list = libssh2_userauth_list(session, username,
+			(unsigned int)strlen(username));
+
+	/* either error, or the remote accepts NONE auth, which is bizarre, let's punt */
+	if (list == NULL && !libssh2_userauth_authenticated(session)) {
+		ssh_error(session, "remote rejected authentication");
+		return GIT_EAUTH;
+	}
+
+	parse_auth_methods(out, list);
+	return 0;
+}
+
+/*
+ * The methods that can continue after a rejected credential. The server's
+ * SSH_MSG_USERAUTH_FAILURE carries them, so they are only asked for with
+ * another "none" request, which OpenSSH counts against MaxAuthTries, when
+ * the attempt got no such reply.
+ */
+static int auth_methods_after_failure(int *out, LIBSSH2_SESSION *session, const char *username)
+{
+	int partial_success = 0;
+	const char *list = libssh2_userauth_failure_methods(session, &partial_success);
+
+	if (list == NULL)
+		return list_auth_methods(out, session, username);
+
+	parse_auth_methods(out, list);
 	return 0;
 }
 
