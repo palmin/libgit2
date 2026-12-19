@@ -162,7 +162,7 @@ void test_bundle_parse__v2_sha1(void)
 
 	/* prerequisites are preserved; their comments are not */
 	cl_assert_equal_i(1, (int)parser.header.prerequisites.size);
-	cl_git_pass(git_oid__fromstr(&expected, SHA1_A, GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&expected, SHA1_A, GIT_OID_SHA1));
 	cl_assert(git_oid_equal(&expected, &parser.header.prerequisites.ptr[0]));
 
 	/* references keep their names, ids, and input order */
@@ -170,7 +170,7 @@ void test_bundle_parse__v2_sha1(void)
 
 	head = git_vector_get(&parser.header.refs, 0);
 	cl_assert_equal_s("refs/heads/br2", head->name);
-	cl_git_pass(git_oid__fromstr(&expected, SHA1_B, GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&expected, SHA1_B, GIT_OID_SHA1));
 	cl_assert(git_oid_equal(&expected, &head->oid));
 
 	head = git_vector_get(&parser.header.refs, 1);
@@ -200,9 +200,6 @@ void test_bundle_parse__v3_sha1(void)
 
 void test_bundle_parse__v3_sha256(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	git_bundle_parser parser = GIT_BUNDLE_PARSER_INIT;
 	git_remote_head *head;
 	git_oid expected;
@@ -219,17 +216,16 @@ void test_bundle_parse__v3_sha256(void)
 	cl_assert_equal_i(GIT_OID_SHA256, parser.header.oid_type);
 
 	cl_assert_equal_i(1, (int)parser.header.prerequisites.size);
-	cl_git_pass(git_oid__fromstr(&expected, SHA256_B, GIT_OID_SHA256));
+	cl_git_pass(git_oid_from_string(&expected, SHA256_B, GIT_OID_SHA256));
 	cl_assert(git_oid_equal(&expected, &parser.header.prerequisites.ptr[0]));
 
 	cl_assert_equal_i(1, (int)parser.header.refs.length);
 	head = git_vector_get(&parser.header.refs, 0);
 	cl_assert_equal_s("refs/heads/master", head->name);
-	cl_git_pass(git_oid__fromstr(&expected, SHA256_A, GIT_OID_SHA256));
+	cl_git_pass(git_oid_from_string(&expected, SHA256_A, GIT_OID_SHA256));
 	cl_assert(git_oid_equal(&expected, &head->oid));
 
 	git_bundle_parser_dispose(&parser);
-#endif
 }
 
 void test_bundle_parse__v2_default_is_sha1(void)
@@ -589,7 +585,6 @@ void test_bundle_parse__parses_fixture_files(void)
 
 	p_close(fd);
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 	cl_must_pass(fd = p_open(cl_fixture("bundle/testrepo_256.bundle"), O_RDONLY));
 
 	cl_git_pass(git_bundle_parser_parse_fd(&parser, fd));
@@ -597,10 +592,8 @@ void test_bundle_parse__parses_fixture_files(void)
 	cl_assert_equal_i(3, parser.header.version);
 	cl_assert_equal_i(GIT_OID_SHA256, parser.header.oid_type);
 
-	p_close(fd);
-#endif
-
 	git_bundle_parser_dispose(&parser);
+	p_close(fd);
 }
 
 /* re-parsing replaces the previous result rather than adding to it */

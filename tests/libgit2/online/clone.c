@@ -232,18 +232,19 @@ void test_online_clone__empty_repository(void)
 	cl_assert_equal_i(true, git_repository_is_empty(g_repo));
 	cl_assert_equal_i(true, git_repository_head_unborn(g_repo));
 
-	cl_git_pass(git_reference_lookup(&head, g_repo, GIT_HEAD_FILE));
+	cl_git_pass(git_reference_lookup(&head, g_repo, GIT_HEAD_REF));
 	cl_assert_equal_i(GIT_REFERENCE_SYMBOLIC, git_reference_type(head));
 	cl_assert_equal_s("refs/heads/master", git_reference_symbolic_target(head));
 
 	git_reference_free(head);
 }
 
-static void checkout_progress(const char *path, size_t cur, size_t tot, void *payload)
+static int checkout_progress(const char *path, size_t cur, size_t tot, void *payload)
 {
 	bool *was_called = (bool*)payload;
 	GIT_UNUSED(path); GIT_UNUSED(cur); GIT_UNUSED(tot);
 	(*was_called) = true;
+	return 0;
 }
 
 static int fetch_progress(const git_indexer_progress *stats, void *payload)
@@ -262,7 +263,7 @@ void test_online_clone__can_checkout_a_cloned_repo(void)
 		  fetch_progress_cb_was_called = false;
 
 	g_options.checkout_opts.progress_cb = &checkout_progress;
-	g_options.checkout_opts.progress_payload = &checkout_progress_cb_was_called;
+	g_options.checkout_opts.payload = &checkout_progress_cb_was_called;
 	g_options.fetch_opts.callbacks.transfer_progress = &fetch_progress;
 	g_options.fetch_opts.callbacks.payload = &fetch_progress_cb_was_called;
 
@@ -905,7 +906,7 @@ static int ssh_certificate_check(git_cert *cert, int valid, const char *host, vo
 
 	cl_assert(_remote_ssh_fingerprint);
 
-	cl_git_pass(git_oid__fromstrp(&expected, _remote_ssh_fingerprint, GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_prefix(&expected, _remote_ssh_fingerprint, strlen(_remote_ssh_fingerprint), GIT_OID_SHA1));
 	cl_assert_equal_i(GIT_CERT_HOSTKEY_LIBSSH2, cert->cert_type);
 	key = (git_cert_hostkey *) cert;
 
@@ -1131,7 +1132,7 @@ void test_online_clone__proxy_http_host_port_in_config(void)
 	g_options.fetch_opts.proxy_opts.type = GIT_PROXY_AUTO;
 	g_options.fetch_opts.proxy_opts.credentials = proxy_cred_cb;
 	g_options.repository_cb = repository_create_with_proxy;
-	g_options.repository_cb_payload = _remote_proxy_host;
+	g_options.payload = _remote_proxy_host;
 
 	called_proxy_creds = 0;
 	cl_git_pass(git_clone(&g_repo, "https://github.com/libgit2/TestGitRepository", "./foo", &g_options));
@@ -1371,7 +1372,7 @@ void test_online_clone__namespace_bare(void)
 
 	cl_git_pass(git_clone(&g_repo, _remote_url, "./namespaced.git", &options));
 
-	cl_git_pass(git_reference_lookup(&head, g_repo, GIT_HEAD_FILE));
+	cl_git_pass(git_reference_lookup(&head, g_repo, GIT_HEAD_REF));
 	cl_assert_equal_i(GIT_REFERENCE_SYMBOLIC, git_reference_type(head));
 	cl_assert_equal_s("refs/heads/master", git_reference_symbolic_target(head));
 
@@ -1390,7 +1391,7 @@ void test_online_clone__namespace_with_specified_branch(void)
 
 	cl_git_pass(git_clone(&g_repo, _remote_url, "./namespaced", &options));
 
-	cl_git_pass(git_reference_lookup(&head, g_repo, GIT_HEAD_FILE));
+	cl_git_pass(git_reference_lookup(&head, g_repo, GIT_HEAD_REF));
 	cl_assert_equal_i(GIT_REFERENCE_SYMBOLIC, git_reference_type(head));
 	cl_assert_equal_strn("refs/heads/", git_reference_symbolic_target(head), 11);
 	cl_assert_equal_s(_remote_branch, git_reference_symbolic_target(head) + 11);
@@ -1400,9 +1401,6 @@ void test_online_clone__namespace_with_specified_branch(void)
 
 void test_online_clone__sha256(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	git_clone_options options = GIT_CLONE_OPTIONS_INIT;
 	git_reference *head;
 
@@ -1410,16 +1408,64 @@ void test_online_clone__sha256(void)
 		cl_skip();
 
 	cl_git_pass(git_clone(&g_repo, _remote_url, "./sha256", &options));
-	cl_git_pass(git_reference_lookup(&head, g_repo, GIT_HEAD_FILE));
+	cl_git_pass(git_reference_lookup(&head, g_repo, GIT_HEAD_REF));
 	cl_assert_equal_i(GIT_REFERENCE_SYMBOLIC, git_reference_type(head));
 
 	git_reference_free(head);
-#endif
+}
+
+void test_online_clone__sha256_push(void)
+{
+	git_clone_options options = GIT_CLONE_OPTIONS_INIT;
+	char *refspec = "refs/heads/sha256-push:refs/heads/sha256-push";
+	git_strarray specs = { NULL, 1 };
+	git_signature *signature;
+	git_commit *parent;
+	git_tree *tree;
+	git_remote *remote;
+	const git_remote_head **heads;
+	size_t heads_len, i;
+	git_oid commit_id;
+	bool found = false;
+
+	if (!_remote_url)
+		cl_skip();
+
+	specs.strings = &refspec;
+
+	cl_git_pass(git_clone(&g_repo, _remote_url, "./sha256_push", &options));
+	cl_assert_equal_i(GIT_OID_SHA256, git_repository_oid_type(g_repo));
+
+	cl_git_pass(git_revparse_single((git_object **)&parent, g_repo, "HEAD^{commit}"));
+	cl_git_pass(git_commit_tree(&tree, parent));
+	cl_git_pass(git_signature_now(&signature, "libgit2", "libgit2@example.com"));
+	cl_git_pass(git_commit_create_v(&commit_id, g_repo, "refs/heads/sha256-push",
+		signature, signature, NULL, "sha256 push\n", tree, 1, parent));
+
+	cl_git_pass(git_remote_lookup(&remote, g_repo, "origin"));
+	cl_git_pass(git_remote_push(remote, &specs, NULL));
+
+	cl_git_pass(git_remote_connect(remote, GIT_DIRECTION_FETCH, NULL, NULL, NULL));
+	cl_git_pass(git_remote_ls(&heads, &heads_len, remote));
+
+	for (i = 0; i < heads_len; i++) {
+		if (strcmp(heads[i]->name, "refs/heads/sha256-push") == 0) {
+			cl_assert(git_oid_equal(&commit_id, &heads[i]->oid));
+			found = true;
+		}
+	}
+
+	cl_assert(found);
+
+	git_remote_free(remote);
+	git_signature_free(signature);
+	git_tree_free(tree);
+	git_commit_free(parent);
 }
 
 void test_online_clone__connect_timeout_configurable(void)
 {
-#ifdef GIT_WINHTTP
+#ifdef GIT_HTTPS_WINHTTP
 	cl_skip();
 #else
 	uint64_t start, finish;
@@ -1438,7 +1484,7 @@ void test_online_clone__connect_timeout_configurable(void)
 
 void test_online_clone__connect_timeout_default(void)
 {
-#ifdef GIT_WINHTTP
+#ifdef GIT_HTTPS_WINHTTP
 	cl_skip();
 #else
 	/* This test takes ~ 75 seconds on Unix. */
@@ -1456,7 +1502,7 @@ void test_online_clone__connect_timeout_default(void)
 
 void test_online_clone__timeout_configurable_times_out(void)
 {
-#ifdef GIT_WINHTTP
+#ifdef GIT_HTTPS_WINHTTP
 	cl_skip();
 #else
 	git_repository *failed_repo;
@@ -1473,7 +1519,7 @@ void test_online_clone__timeout_configurable_times_out(void)
 
 void test_online_clone__timeout_configurable_succeeds_slowly(void)
 {
-#ifdef GIT_WINHTTP
+#ifdef GIT_HTTPS_WINHTTP
 	cl_skip();
 #else
 	if (!_remote_speed_slow)
@@ -1485,7 +1531,7 @@ void test_online_clone__timeout_configurable_succeeds_slowly(void)
 #endif
 }
 
-#ifndef GIT_WINHTTP
+#ifndef GIT_HTTPS_WINHTTP
 static int ensure_correct_host(
 	git_credential **cred,
 	const char *url,
@@ -1506,7 +1552,7 @@ static int ensure_correct_host(
 
 void test_online_clone__redirect_authentication_is_current_host(void)
 {
-#ifndef GIT_WINHTTP
+#ifndef GIT_HTTPS_WINHTTP
 	char *given_url;
 
 	if (!_remote_redirect_authentication || !_remote_redirect_target)

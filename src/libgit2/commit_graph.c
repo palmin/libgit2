@@ -23,22 +23,23 @@
 
 #define COMMIT_GRAPH_SIGNATURE 0x43475048 /* "CGPH" */
 #define COMMIT_GRAPH_VERSION 1
-#define COMMIT_GRAPH_OBJECT_ID_VERSION 1
 
 struct git_commit_graph_header {
 	uint32_t signature;
 	uint8_t version;
-	uint8_t object_id_version;
+	uint8_t object_id_version; /* Same values as git_oid_t: 1 for SHA-1, 2 for SHA-256. */
 	uint8_t chunks;
 	uint8_t base_graph_files;
 };
 
-#define COMMIT_GRAPH_OID_FANOUT_ID 0x4f494446	      /* "OIDF" */
-#define COMMIT_GRAPH_OID_LOOKUP_ID 0x4f49444c	      /* "OIDL" */
-#define COMMIT_GRAPH_COMMIT_DATA_ID 0x43444154	      /* "CDAT" */
-#define COMMIT_GRAPH_EXTRA_EDGE_LIST_ID 0x45444745    /* "EDGE" */
-#define COMMIT_GRAPH_BLOOM_FILTER_INDEX_ID 0x42494458 /* "BIDX" */
-#define COMMIT_GRAPH_BLOOM_FILTER_DATA_ID 0x42444154  /* "BDAT" */
+#define COMMIT_GRAPH_OID_FANOUT_ID 0x4f494446	            /* "OIDF" */
+#define COMMIT_GRAPH_OID_LOOKUP_ID 0x4f49444c	            /* "OIDL" */
+#define COMMIT_GRAPH_COMMIT_DATA_ID 0x43444154	            /* "CDAT" */
+#define COMMIT_GRAPH_EXTRA_EDGE_LIST_ID 0x45444745          /* "EDGE" */
+#define COMMIT_GRAPH_BLOOM_FILTER_INDEX_ID 0x42494458       /* "BIDX" */
+#define COMMIT_GRAPH_BLOOM_FILTER_DATA_ID 0x42444154        /* "BDAT" */
+#define COMMIT_GRAPH_GENERATION_DATA_ID 0x47444132          /* "GDA2" */
+#define COMMIT_GRAPH_GENERATION_DATA_OVERFLOW_ID 0x47444f32 /* "GDO2" */
 
 struct git_commit_graph_chunk {
 	off64_t offset;
@@ -139,7 +140,7 @@ static int commit_graph_parse_oid_lookup(
 {
 	uint32_t i;
 	unsigned char *oid, *prev_oid, zero_oid[GIT_OID_MAX_SIZE] = {0};
-	size_t oid_size;
+	size_t oid_size, expected_length;
 
 	oid_size = git_oid_size(file->oid_type);
 
@@ -147,7 +148,10 @@ static int commit_graph_parse_oid_lookup(
 		return commit_graph_error("missing OID Lookup chunk");
 	if (chunk_oid_lookup->length == 0)
 		return commit_graph_error("empty OID Lookup chunk");
-	if (chunk_oid_lookup->length != file->num_commits * oid_size)
+	if (git__multiply_sizet_overflow(&expected_length,
+				(size_t)file->num_commits, oid_size))
+		return commit_graph_error("OID Lookup chunk length overflows");
+	if (chunk_oid_lookup->length != expected_length)
 		return commit_graph_error("OID Lookup chunk has wrong length");
 
 	file->oid_lookup = oid = (unsigned char *)(data + chunk_oid_lookup->offset);
@@ -167,12 +171,16 @@ static int commit_graph_parse_commit_data(
 		struct git_commit_graph_chunk *chunk_commit_data)
 {
 	size_t oid_size = git_oid_size(file->oid_type);
+	size_t expected_length;
 
 	if (chunk_commit_data->offset == 0)
 		return commit_graph_error("missing Commit Data chunk");
 	if (chunk_commit_data->length == 0)
 		return commit_graph_error("empty Commit Data chunk");
-	if (chunk_commit_data->length != file->num_commits * (oid_size + 16))
+	if (git__multiply_sizet_overflow(&expected_length,
+				(size_t)file->num_commits, oid_size + 16))
+		return commit_graph_error("Commit Data chunk length overflows");
+	if (chunk_commit_data->length != expected_length)
 		return commit_graph_error("Commit Data chunk has wrong length");
 
 	file->commit_data = data + chunk_commit_data->offset;
@@ -196,6 +204,45 @@ static int commit_graph_parse_extra_edge_list(
 	return 0;
 }
 
+static int commit_graph_parse_bloom_filter(
+		git_commit_graph_file *file,
+		const unsigned char *data,
+		struct git_commit_graph_chunk *bloom_filter_index,
+		struct git_commit_graph_chunk *bloom_filter_data)
+{
+	const uint32_t *data_header = (const uint32_t *)(data + bloom_filter_data->offset);
+	uint32_t hash_version;
+	size_t expected_length;
+
+	/*
+	 * Both index and data need to be present to have a valid bloom filter
+	 * For the filter data, there's a 12 byte header at the beginning,
+	 *  thus we need at the very least 12 bytes to consider it usable
+	 */
+	if (bloom_filter_index->length == 0 ||
+		bloom_filter_data->length < 12)
+		return 0;
+
+	if (git__multiply_sizet_overflow(&expected_length,
+				(size_t)file->num_commits, sizeof(uint32_t)))
+		return commit_graph_error("Bloom Filter Index chunk length overflows");
+	if (bloom_filter_index->length != expected_length)
+		return commit_graph_error("malformed Bloom Filter Index chunk");
+
+	hash_version = ntohl(data_header[0]);
+
+	if (hash_version < 1 || hash_version > 2)
+		return commit_graph_error("unknown Bloom Filter Hash version");
+
+	file->bloom_filter_indexes = (const uint32_t *)(data + bloom_filter_index->offset);
+
+	file->bloom_filter_hash_version = hash_version;
+	file->bloom_filter_num_hashes = ntohl(data_header[1]);
+	file->bloom_filter_bits = ntohl(data_header[2]);
+	file->bloom_filter_data = data + bloom_filter_data->offset + 12;
+	return 0;
+}
+
 int git_commit_graph_file_parse(
 	git_commit_graph_file *file,
 	const unsigned char *data,
@@ -209,8 +256,9 @@ int git_commit_graph_file_parse(
 	size_t checksum_size;
 	int error;
 	struct git_commit_graph_chunk chunk_oid_fanout = {0}, chunk_oid_lookup = {0},
-				      chunk_commit_data = {0}, chunk_extra_edge_list = {0},
-				      chunk_unsupported = {0};
+	                              chunk_commit_data = {0}, chunk_extra_edge_list = {0},
+	                              chunk_bloom_filter_index = {0}, chunk_bloom_filter_data = {0},
+	                              chunk_unsupported = {0};
 
 	GIT_ASSERT_ARG(file);
 
@@ -224,9 +272,12 @@ int git_commit_graph_file_parse(
 
 	hdr = (struct git_commit_graph_header *)data;
 
-	if (hdr->signature != htonl(COMMIT_GRAPH_SIGNATURE) || hdr->version != COMMIT_GRAPH_VERSION ||
-	    hdr->object_id_version != COMMIT_GRAPH_OBJECT_ID_VERSION)
+	if (hdr->signature != htonl(COMMIT_GRAPH_SIGNATURE) ||
+	    hdr->version != COMMIT_GRAPH_VERSION)
 		return commit_graph_error("unsupported commit-graph version");
+
+	if (hdr->object_id_version != file->oid_type)
+		return commit_graph_error("unsupported commit-graph object type");
 
 	if (hdr->chunks == 0)
 		return commit_graph_error("no chunks in commit-graph");
@@ -277,7 +328,17 @@ int git_commit_graph_file_parse(
 			break;
 
 		case COMMIT_GRAPH_BLOOM_FILTER_INDEX_ID:
+			chunk_bloom_filter_index.offset = last_chunk_offset;
+			last_chunk = &chunk_bloom_filter_index;
+			break;
+
 		case COMMIT_GRAPH_BLOOM_FILTER_DATA_ID:
+			chunk_bloom_filter_data.offset = last_chunk_offset;
+			last_chunk = &chunk_bloom_filter_data;
+			break;
+
+		case COMMIT_GRAPH_GENERATION_DATA_ID:
+		case COMMIT_GRAPH_GENERATION_DATA_OVERFLOW_ID:
 			chunk_unsupported.offset = last_chunk_offset;
 			last_chunk = &chunk_unsupported;
 			break;
@@ -289,17 +350,12 @@ int git_commit_graph_file_parse(
 
 	last_chunk->length = (size_t)(trailer_offset - last_chunk_offset);
 
-	error = commit_graph_parse_oid_fanout(file, data, &chunk_oid_fanout);
-	if (error < 0)
-		return error;
-	error = commit_graph_parse_oid_lookup(file, data, &chunk_oid_lookup);
-	if (error < 0)
-		return error;
-	error = commit_graph_parse_commit_data(file, data, &chunk_commit_data);
-	if (error < 0)
-		return error;
-	error = commit_graph_parse_extra_edge_list(file, data, &chunk_extra_edge_list);
-	if (error < 0)
+	if ((error = commit_graph_parse_oid_fanout(file, data, &chunk_oid_fanout)) < 0 ||
+	    (error = commit_graph_parse_oid_lookup(file, data, &chunk_oid_lookup)) < 0 ||
+	    (error = commit_graph_parse_commit_data(file, data, &chunk_commit_data)) < 0 ||
+	    (error = commit_graph_parse_extra_edge_list(file, data, &chunk_extra_edge_list)) < 0 ||
+	    (error = commit_graph_parse_bloom_filter(file, data,
+			&chunk_bloom_filter_index, &chunk_bloom_filter_data)) < 0)
 		return error;
 
 	return 0;
@@ -370,27 +426,32 @@ int git_commit_graph_validate(git_commit_graph *cgraph)
 	return 0;
 }
 
+int git_commit_graph_open_options_init(
+	git_commit_graph_open_options *opts,
+	unsigned int version)
+{
+	GIT_ASSERT_ARG(opts);
+
+	GIT_INIT_STRUCTURE_FROM_TEMPLATE(
+		opts, version, git_commit_graph_open_options,
+		GIT_COMMIT_GRAPH_OPEN_OPTIONS_INIT);
+	return 0;
+}
+
 int git_commit_graph_open(
 	git_commit_graph **cgraph_out,
-	const char *objects_dir
-#ifdef GIT_EXPERIMENTAL_SHA256
-	, const git_commit_graph_open_options *opts
-#endif
-	)
+	const char *objects_dir,
+	const git_commit_graph_open_options *opts)
 {
 	git_oid_t oid_type;
 	int error;
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 	GIT_ERROR_CHECK_VERSION(opts,
 		GIT_COMMIT_GRAPH_OPEN_OPTIONS_VERSION,
 		"git_commit_graph_open_options");
 
 	oid_type = opts && opts->oid_type ? opts->oid_type : GIT_OID_DEFAULT;
 	GIT_ASSERT_ARG(git_oid_type_is_valid(oid_type));
-#else
-	oid_type = GIT_OID_SHA1;
-#endif
 
 	error = git_commit_graph_new(cgraph_out, objects_dir, true,
 			oid_type);
@@ -511,7 +572,7 @@ static int git_commit_graph_entry_get_byindex(
 	}
 
 	commit_data = file->commit_data + pos * (oid_size + 4 * sizeof(uint32_t));
-	git_oid__fromraw(&e->tree_oid, commit_data, file->oid_type);
+	git_oid_from_raw(&e->tree_oid, commit_data, file->oid_type);
 	e->parent_indices[0] = ntohl(*((uint32_t *)(commit_data + oid_size)));
 	e->parent_indices[1] = ntohl(
 			*((uint32_t *)(commit_data + oid_size + sizeof(uint32_t))));
@@ -545,7 +606,7 @@ static int git_commit_graph_entry_get_byindex(
 		}
 	}
 
-	git_oid__fromraw(&e->sha1, &file->oid_lookup[pos * oid_size], file->oid_type);
+	git_oid_from_raw(&e->sha1, &file->oid_lookup[pos * oid_size], file->oid_type);
 	return 0;
 }
 
@@ -726,18 +787,12 @@ int git_commit_graph_writer_new(
 	git_commit_graph_writer *w;
 	git_oid_t oid_type;
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 	GIT_ERROR_CHECK_VERSION(opts,
 		GIT_COMMIT_GRAPH_WRITER_OPTIONS_VERSION,
 		"git_commit_graph_writer_options");
 
 	oid_type = opts && opts->oid_type ? opts->oid_type : GIT_OID_DEFAULT;
 	GIT_ASSERT_ARG(git_oid_type_is_valid(oid_type));
-#else
-	GIT_UNUSED(opts);
-	oid_type = GIT_OID_SHA1;
-#endif
-
 	GIT_ASSERT_ARG(out && objects_info_dir);
 
 	w = git__calloc(1, sizeof(git_commit_graph_writer));
@@ -903,6 +958,7 @@ static int compute_generation_numbers(git_vector *commits)
 		size_t parent_i, *parent_idx_ptr;
 		struct packed_commit *parent_packed_commit;
 		git_oid *parent_id;
+		git_array_clear(child_packed_commit->parent_indices);
 		git_array_init_to_size(
 				child_packed_commit->parent_indices,
 				git_array_size(child_packed_commit->parents));
@@ -1104,7 +1160,7 @@ static int commit_graph_write(
 
 	hdr.signature = htonl(COMMIT_GRAPH_SIGNATURE);
 	hdr.version = COMMIT_GRAPH_VERSION;
-	hdr.object_id_version = COMMIT_GRAPH_OBJECT_ID_VERSION;
+	hdr.object_id_version = (uint8_t)w->oid_type;
 	hdr.chunks = 0;
 	hdr.base_graph_files = 0;
 	hash_cb_data.write_cb = write_cb;

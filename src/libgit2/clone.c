@@ -193,7 +193,7 @@ static int update_remote_head(
 		"%s%s/%s",
 		GIT_REFS_REMOTES_DIR,
 		git_remote_name(remote),
-		GIT_HEAD_FILE)) < 0)
+		GIT_HEAD_REF)) < 0)
 		goto cleanup;
 
 	error = git_reference_symbolic_create(
@@ -226,7 +226,7 @@ static int update_head_to_remote(
 		return error;
 
 	/* We cloned an empty repository or one with an unborn HEAD */
-	if (refs_len == 0 || strcmp(refs[0]->name, GIT_HEAD_FILE))
+	if (refs_len == 0 || strcmp(refs[0]->name, GIT_HEAD_REF))
 		return update_head_to_default(repo);
 
 	/* We know we have HEAD, let's see where it points */
@@ -325,16 +325,21 @@ static int default_remote_create(
  */
 
 static int create_and_configure_origin(
-		git_remote **out,
-		git_repository *repo,
-		const char *url,
-		const git_clone_options *options)
+	git_remote **out,
+	git_repository *repo,
+	const char *url,
+	const git_clone_options *options)
 {
 	int error;
 	git_remote *origin = NULL;
 	char buf[GIT_PATH_MAX];
 	git_remote_create_cb remote_create = options->remote_cb;
-	void *payload = options->remote_cb_payload;
+
+	void *payload =
+#ifndef GIT_DEPRECATE_HARD
+		options->remote_cb_payload ? options->remote_cb_payload :
+#endif
+		options->payload;
 
 	/* If the path is local and exists it should be the absolute path. */
 	if (!git_net_str_is_url(url) && git_fs_path_root(url) < 0 &&
@@ -612,6 +617,7 @@ static int clone_repo(
 	git_clone_options options = GIT_CLONE_OPTIONS_INIT;
 	uint32_t rmdir_flags = GIT_RMDIR_REMOVE_FILES;
 	git_repository_create_cb repository_cb;
+	void *payload;
 
 	GIT_ASSERT_ARG(out);
 	GIT_ASSERT_ARG(url);
@@ -644,7 +650,13 @@ static int clone_repo(
 	else
 		repository_cb = default_repository_create;
 
-	if ((error = repository_cb(&repo, local_path, options.bare, options.repository_cb_payload)) < 0)
+	payload =
+#ifndef GIT_DEPRECATE_HARD
+		options.repository_cb_payload ? options.repository_cb_payload :
+#endif
+		options.payload;
+
+	if ((error = repository_cb(&repo, local_path, options.bare, payload)) < 0)
 		return error;
 
 	if (!(error = create_and_configure_origin(&origin, repo, url, &options))) {

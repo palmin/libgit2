@@ -332,6 +332,7 @@ int git_submodule__lookup_with_cache(
 {
 	git_submodule *sm;
 	unsigned int location;
+	bool valid_name = false;
 	int error;
 
 	GIT_ASSERT_ARG(repo);
@@ -362,6 +363,7 @@ int git_submodule__lookup_with_cache(
 	if (git_submodule_name_is_valid(sm->repo, name, 0) <= 0) {
 		error = GIT_ENOTFOUND;
 	} else {
+		valid_name = true;
 		error = git_submodule_reload(sm, false);
 	}
 
@@ -425,7 +427,7 @@ int git_submodule__lookup_with_cache(
 	if (location == 0 || location == GIT_SUBMODULE_STATUS_IN_WD) {
 		git_submodule_free(sm);
 		git_error_set(GIT_ERROR_SUBMODULE, "invalid submodule name: '%s'", name);
-		error = GIT_ENOTFOUND;
+		error = valid_name ? GIT_ENOTFOUND : GIT_EINVALIDSPEC;
 
 		/* If it's not configured, we still check if there's a repo at the path */
 		if (git_repository_workdir(repo)) {
@@ -800,7 +802,6 @@ static int submodule_repo_init(
 
 		initopt.workdir_path = workdir.ptr;
 		initopt.flags |=
-			GIT_REPOSITORY_INIT_NO_DOTGIT_DIR |
 			GIT_REPOSITORY_INIT_RELATIVE_GITLINK;
 
 		error = git_repository_init_ext(&subrepo, repodir.ptr, &initopt);
@@ -876,6 +877,12 @@ int git_submodule_add_setup(
 	GIT_ASSERT_ARG(repo);
 	GIT_ASSERT_ARG(url);
 	GIT_ASSERT_ARG(path);
+
+	if (!git_repository_workdir(repo)) {
+		git_error_set(GIT_ERROR_SUBMODULE,
+			"cannot add a submodule to a repository without a working directory");
+		return GIT_EBAREREPO;
+	}
 
 	/* see if there is already an entry for this submodule */
 
@@ -1028,9 +1035,8 @@ int git_submodule_clone(git_repository **out, git_submodule *submodule, const gi
 	memcpy(&opts.checkout_opts, &sub_opts.checkout_opts, sizeof(sub_opts.checkout_opts));
 	memcpy(&opts.fetch_opts, &sub_opts.fetch_opts, sizeof(sub_opts.fetch_opts));
 	opts.repository_cb = clone_return_repo;
-	opts.repository_cb_payload = submodule;
 	opts.remote_cb = clone_return_origin;
-	opts.remote_cb_payload = submodule;
+	opts.payload = submodule;
 
 	error = git_repository_workdir_path(&rel_path, git_submodule_owner(submodule), git_submodule_path(submodule));
 	if (error < 0)
@@ -1339,7 +1345,6 @@ static int submodule_repo_create(
 	initopt.flags =
 		GIT_REPOSITORY_INIT_MKPATH |
 		GIT_REPOSITORY_INIT_NO_REINIT |
-		GIT_REPOSITORY_INIT_NO_DOTGIT_DIR |
 		GIT_REPOSITORY_INIT_RELATIVE_GITLINK;
 
 	/* Workdir: path to sub-repo working directory */
@@ -1478,7 +1483,7 @@ int git_submodule_update(git_submodule *sm, int init, git_submodule_update_optio
 		/** submodule is initialized - now clone it **/
 		/* override repo creation */
 		clone_options.repository_cb = git_submodule_update_repo_init_cb;
-		clone_options.repository_cb_payload = sm;
+		clone_options.payload = sm;
 
 		/*
 		 * Do not perform checkout as part of clone, instead we
@@ -1662,7 +1667,7 @@ static int git_submodule__open(
 		sm->flags |= GIT_SUBMODULE_STATUS_IN_WD |
 			GIT_SUBMODULE_STATUS__WD_SCANNED;
 
-		if (!git_reference_name_to_id(&sm->wd_oid, *subrepo, GIT_HEAD_FILE))
+		if (!git_reference_name_to_id(&sm->wd_oid, *subrepo, GIT_HEAD_REF))
 			sm->flags |= GIT_SUBMODULE_STATUS__WD_OID_VALID;
 		else
 			git_error_clear();
@@ -2460,6 +2465,9 @@ static void submodule_get_wd_status(
 
 	if (ign == GIT_SUBMODULE_IGNORE_NONE)
 		opt.flags |= GIT_DIFF_INCLUDE_UNTRACKED;
+
+	/* querying submodule status should not write the submodule's index */
+	opt.update_index = GIT_INDEX_UPDATE_NONE;
 
 	(void)git_repository_index__weakptr(&index, sm_repo);
 

@@ -119,7 +119,7 @@ static void move_head_first(git_vector *refs)
 	size_t i;
 
 	git_vector_foreach(refs, i, head) {
-		if (strcmp(head->name, GIT_HEAD_FILE) != 0)
+		if (strcmp(head->name, GIT_HEAD_REF) != 0)
 			continue;
 
 		while (i > 0) {
@@ -224,7 +224,6 @@ static int bundle_capabilities(unsigned int *capabilities, git_transport *transp
 	return 0;
 }
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 static int bundle_oid_type(git_oid_t *out, git_transport *transport)
 {
 	transport_bundle *t = (transport_bundle *)transport;
@@ -233,7 +232,6 @@ static int bundle_oid_type(git_oid_t *out, git_transport *transport)
 
 	return 0;
 }
-#endif
 
 static int bundle_ls(
 	const git_remote_head ***out, size_t *size, git_transport *transport)
@@ -458,9 +456,7 @@ int git_transport_bundle(git_transport **out, git_remote *owner, void *param)
 	t->parent.connect = bundle_connect;
 	t->parent.set_connect_opts = bundle_set_connect_opts;
 	t->parent.capabilities = bundle_capabilities;
-#ifdef GIT_EXPERIMENTAL_SHA256
 	t->parent.oid_type = bundle_oid_type;
-#endif
 	t->parent.ls = bundle_ls;
 	t->parent.push = bundle_push;
 	t->parent.negotiate_fetch = bundle_negotiate_fetch;

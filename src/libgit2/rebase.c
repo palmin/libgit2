@@ -197,7 +197,7 @@ GIT_INLINE(int) rebase_readoid(
 		return error;
 
 	if (str_out->size != git_oid_hexsize(rebase->repo->oid_type) ||
-	    git_oid__fromstr(out, str_out->ptr, rebase->repo->oid_type) < 0) {
+	    git_oid_from_string(out, str_out->ptr, rebase->repo->oid_type) < 0) {
 		git_error_set(GIT_ERROR_REBASE, "the file '%s' contains an invalid object ID", filename);
 		return -1;
 	}
@@ -288,15 +288,43 @@ static int rebase_alloc(git_rebase **out, const git_rebase_options *rebase_opts)
 
 	*out = NULL;
 
-	if (rebase_opts)
-		memcpy(&rebase->options, rebase_opts, sizeof(git_rebase_options));
-	else
+	if (!rebase_opts) {
 		git_rebase_options_init(&rebase->options, GIT_REBASE_OPTIONS_VERSION);
+	} else {
+		memcpy(&rebase->options, rebase_opts, sizeof(git_rebase_options));
+		if (rebase_opts->rewrite_notes_ref) {
+			rebase->options.rewrite_notes_ref = git__strdup(rebase_opts->rewrite_notes_ref);
+			GIT_ERROR_CHECK_ALLOC(rebase->options.rewrite_notes_ref);
+		}
 
-	if (rebase_opts && rebase_opts->rewrite_notes_ref) {
-		rebase->options.rewrite_notes_ref = git__strdup(rebase_opts->rewrite_notes_ref);
-		GIT_ERROR_CHECK_ALLOC(rebase->options.rewrite_notes_ref);
+		if (rebase_opts->merge_options.default_driver) {
+			rebase->options.merge_options.default_driver = git__strdup(rebase_opts->merge_options.default_driver);
+			GIT_ERROR_CHECK_ALLOC(rebase_opts->merge_options.default_driver);
+		}
+
+		if (rebase_opts->checkout_options.baseline) {
+			git_tree_dup(&rebase->options.checkout_options.baseline, rebase_opts->checkout_options.baseline);
+		}
+		if (rebase_opts->checkout_options.target_directory) {
+			rebase->options.checkout_options.target_directory = git__strdup(rebase_opts->checkout_options.target_directory);
+			GIT_ERROR_CHECK_ALLOC(rebase_opts->checkout_options.target_directory);
+		}
+		if (rebase_opts->checkout_options.ancestor_label) {
+			rebase->options.checkout_options.ancestor_label = git__strdup(rebase_opts->checkout_options.ancestor_label);
+			GIT_ERROR_CHECK_ALLOC(rebase_opts->checkout_options.ancestor_label);
+		}
+		if (rebase_opts->checkout_options.our_label) {
+			rebase->options.checkout_options.our_label = git__strdup(rebase_opts->checkout_options.our_label);
+			GIT_ERROR_CHECK_ALLOC(rebase_opts->checkout_options.our_label);
+		}
+		if (rebase_opts->checkout_options.their_label) {
+			rebase->options.checkout_options.their_label = git__strdup(rebase_opts->checkout_options.their_label);
+			GIT_ERROR_CHECK_ALLOC(rebase_opts->checkout_options.their_label);
+		}
 	}
+
+
+
 
 	*out = rebase;
 
@@ -552,6 +580,7 @@ static int rebase_ensure_not_dirty(
 	if (check_workdir) {
 		git_diff_options diff_opts = GIT_DIFF_OPTIONS_INIT;
 		diff_opts.ignore_submodules = GIT_SUBMODULE_IGNORE_UNTRACKED;
+		diff_opts.update_index = GIT_INDEX_UPDATE_NONE;
 		if ((error = git_diff_index_to_workdir(&diff, repo, index, &diff_opts)) < 0)
 			goto done;
 
@@ -658,8 +687,8 @@ static int rebase_init_merge(
 		(error = git_commit_lookup(
 			&onto_commit, repo, git_annotated_commit_id(onto))) < 0 ||
 		(error = git_checkout_tree(repo,
-			(git_object *)onto_commit, &rebase->options.checkout_options)) < 0 ||
-		(error = git_reference_create(&head_ref, repo, GIT_HEAD_FILE,
+			(git_object *)onto_commit, &rebase->options.checkout_options)) != 0 ||
+		(error = git_reference_create(&head_ref, repo, GIT_HEAD_REF,
 			git_annotated_commit_id(onto), 1, reflog.ptr)) < 0)
 		goto done;
 
@@ -748,7 +777,7 @@ done:
 	git_reference_free(head_ref);
 	git_annotated_commit_free(head_branch);
 
-	if (error < 0) {
+	if (error != 0) {
 		rebase_cleanup(rebase);
 		git_rebase_free(rebase);
 	}
@@ -833,7 +862,7 @@ static int rebase_next_merge(
 		(error = rebase_setupfile(rebase, CURRENT_FILE, 0, "%s\n", current_idstr)) < 0 ||
 		(error = git_merge_trees(&index, rebase->repo, parent_tree, head_tree, current_tree, &rebase->options.merge_options)) < 0 ||
 		(error = git_merge__check_result(rebase->repo, index)) < 0 ||
-		(error = git_checkout_index(rebase->repo, index, &checkout_opts)) < 0 ||
+		(error = git_checkout_index(rebase->repo, index, &checkout_opts)) != 0 ||
 		(error = git_indexwriter_commit(&indexwriter)) < 0)
 		goto done;
 
@@ -1191,10 +1220,10 @@ int git_rebase_abort(git_rebase *rebase)
 		return 0;
 
 	error = rebase->head_detached ?
-		git_reference_create(&orig_head_ref, rebase->repo, GIT_HEAD_FILE,
+		git_reference_create(&orig_head_ref, rebase->repo, GIT_HEAD_REF,
 			 &rebase->orig_head_id, 1, "rebase: aborting") :
 		git_reference_symbolic_create(
-			&orig_head_ref, rebase->repo, GIT_HEAD_FILE, rebase->orig_head_name, 1,
+			&orig_head_ref, rebase->repo, GIT_HEAD_REF, rebase->orig_head_name, 1,
 			"rebase: aborting");
 
 	if (error < 0)
@@ -1203,7 +1232,7 @@ int git_rebase_abort(git_rebase *rebase)
 	if ((error = git_commit_lookup(
 			&orig_head_commit, rebase->repo, &rebase->orig_head_id)) < 0 ||
 		(error = git_reset(rebase->repo, (git_object *)orig_head_commit,
-			GIT_RESET_HARD, &rebase->options.checkout_options)) < 0)
+			GIT_RESET_HARD, &rebase->options.checkout_options)) != 0)
 		goto done;
 
 	error = rebase_cleanup(rebase);
@@ -1333,8 +1362,8 @@ static int rebase_copy_notes(
 
 		if (strlen(fromstr) != git_oid_hexsize(rebase->repo->oid_type) ||
 		    strlen(tostr) != git_oid_hexsize(rebase->repo->oid_type) ||
-		    git_oid__fromstr(&from, fromstr, rebase->repo->oid_type) < 0 ||
-		    git_oid__fromstr(&to, tostr, rebase->repo->oid_type) < 0)
+		    git_oid_from_string(&from, fromstr, rebase->repo->oid_type) < 0 ||
+		    git_oid_from_string(&to, tostr, rebase->repo->oid_type) < 0)
 			goto on_error;
 
 		if ((error = rebase_copy_note(rebase, notes_ref.ptr, &from, &to, committer)) < 0)
@@ -1379,7 +1408,7 @@ static int return_to_orig_head(git_rebase *rebase)
 			git_commit_id(terminal_commit), 1,
 			&rebase->orig_head_id, branch_msg.ptr)) == 0)
 		error = git_reference_symbolic_create(&head_ref,
-			rebase->repo, GIT_HEAD_FILE, rebase->orig_head_name, 1,
+			rebase->repo, GIT_HEAD_REF, rebase->orig_head_name, 1,
 			head_msg.ptr);
 
 	git_str_dispose(&head_msg);
@@ -1465,5 +1494,12 @@ void git_rebase_free(git_rebase *rebase)
 	git_str_dispose(&rebase->state_filename);
 	git_array_clear(rebase->operations);
 	git__free((char *)rebase->options.rewrite_notes_ref);
+	git_tree_free(rebase->options.checkout_options.baseline);
+	git_index_free(rebase->options.checkout_options.baseline_index);
+	git__free((char *) rebase->options.merge_options.default_driver);
+	git__free((char *) rebase->options.checkout_options.target_directory);
+	git__free((char *) rebase->options.checkout_options.ancestor_label);
+	git__free((char *) rebase->options.checkout_options.our_label);
+	git__free((char *) rebase->options.checkout_options.their_label);
 	git__free(rebase);
 }

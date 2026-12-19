@@ -46,21 +46,40 @@ void test_odb_foreach__foreach(void)
 	cl_assert_equal_i(61 + 1640, nobj); /* count + in-pack */
 }
 
+static int foreach_exists_cb(const git_oid *oid, void *data)
+{
+	int *nobj = data;
+	(*nobj)++;
+
+	cl_assert(git_odb_exists(_odb, oid));
+
+	return 0;
+}
+
+void test_odb_foreach__foreach_sha256(void)
+{
+	int nobj = 0;
+
+	cl_git_pass(git_repository_open(&_repo, cl_fixture("testrepo_256.git")));
+	cl_git_pass(git_repository_odb(&_odb, _repo));
+
+	cl_git_pass(git_odb_foreach(_odb, foreach_exists_cb, &nobj));
+	cl_assert_equal_i(60 + 1640, nobj); /* count + in-pack */
+}
+
 void test_odb_foreach__one_pack(void)
 {
 	git_odb_backend *backend = NULL;
 	int nobj = 0;
+	git_odb_options odb_opts = GIT_ODB_OPTIONS_INIT;
 
-	cl_git_pass(git_odb__new(&_odb, NULL));
+	odb_opts.oid_type = GIT_OID_SHA1;
 
-#ifdef GIT_EXPERIMENTAL_SHA256
+	cl_git_pass(git_odb_new_ext(&_odb, &odb_opts));
+
 	cl_git_pass(git_odb_backend_one_pack(&backend,
 		cl_fixture("testrepo.git/objects/pack/pack-a81e489679b7d3418f9ab594bda8ceb37dd4c695.idx"),
 		NULL));
-#else
-	cl_git_pass(git_odb_backend_one_pack(&backend,
-		cl_fixture("testrepo.git/objects/pack/pack-a81e489679b7d3418f9ab594bda8ceb37dd4c695.idx")));
-#endif
 
 	cl_git_pass(git_odb_add_backend(_odb, backend, 1));
 	_repo = NULL;

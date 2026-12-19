@@ -20,7 +20,7 @@
 
 #define MIDX_SIGNATURE 0x4d494458 /* "MIDX" */
 #define MIDX_VERSION 1
-#define MIDX_OBJECT_ID_VERSION 1
+
 struct git_midx_header {
 	uint32_t signature;
 	uint8_t version;
@@ -115,12 +115,16 @@ static int midx_parse_oid_lookup(
 		struct git_midx_chunk *chunk_oid_lookup)
 {
 	size_t oid_size = git_oid_size(idx->oid_type);
+	size_t expected_length;
 
 	if (chunk_oid_lookup->offset == 0)
 		return midx_error("missing OID Lookup chunk");
 	if (chunk_oid_lookup->length == 0)
 		return midx_error("empty OID Lookup chunk");
-	if (chunk_oid_lookup->length != idx->num_objects * oid_size)
+	if (git__multiply_sizet_overflow(&expected_length,
+				(size_t)idx->num_objects, oid_size))
+		return midx_error("OID Lookup chunk length overflows");
+	if (chunk_oid_lookup->length != expected_length)
 		return midx_error("OID Lookup chunk has wrong length");
 
 	idx->oid_lookup = (unsigned char *)(data + chunk_oid_lookup->offset);
@@ -133,11 +137,16 @@ static int midx_parse_object_offsets(
 		const unsigned char *data,
 		struct git_midx_chunk *chunk_object_offsets)
 {
+	size_t expected_length;
+
 	if (chunk_object_offsets->offset == 0)
 		return midx_error("missing Object Offsets chunk");
 	if (chunk_object_offsets->length == 0)
 		return midx_error("empty Object Offsets chunk");
-	if (chunk_object_offsets->length != idx->num_objects * 8)
+	if (git__multiply_sizet_overflow(&expected_length,
+				(size_t)idx->num_objects, 8))
+		return midx_error("Object Offsets chunk length overflows");
+	if (chunk_object_offsets->length != expected_length)
 		return midx_error("Object Offsets chunk has wrong length");
 
 	idx->object_offsets = data + chunk_object_offsets->offset;
@@ -190,10 +199,12 @@ int git_midx_parse(
 	hdr = ((struct git_midx_header *)data);
 
 	if (hdr->signature != htonl(MIDX_SIGNATURE) ||
-	    hdr->version != MIDX_VERSION ||
-	    hdr->object_id_version != MIDX_OBJECT_ID_VERSION) {
+	    hdr->version != MIDX_VERSION)
 		return midx_error("unsupported multi-pack index version");
-	}
+
+	if (hdr->object_id_version != idx->oid_type)
+		return midx_error("unsupported commit-graph object type");
+
 	if (hdr->chunks == 0)
 		return midx_error("no chunks in multi-pack index");
 
@@ -449,7 +460,7 @@ int git_midx_entry_find(
 		return midx_error("invalid index into the packfile names table");
 	e->pack_index = pack_index;
 	e->offset = offset;
-	git_oid__fromraw(&e->sha1, current, idx->oid_type);
+	git_oid_from_raw(&e->sha1, current, idx->oid_type);
 	return 0;
 }
 
@@ -467,7 +478,7 @@ int git_midx_foreach_entry(
 	oid_size = git_oid_size(idx->oid_type);
 
 	for (i = 0; i < idx->num_objects; ++i) {
-		if ((error = git_oid__fromraw(&oid, &idx->oid_lookup[i * oid_size], idx->oid_type)) < 0)
+		if ((error = git_oid_from_raw(&oid, &idx->oid_lookup[i * oid_size], idx->oid_type)) < 0)
 			return error;
 
 		if ((error = cb(&oid, data)) != 0)
@@ -507,12 +518,22 @@ static int packfile__cmp(const void *a_, const void *b_)
 	return strcmp(a->pack_name, b->pack_name);
 }
 
+int git_midx_writer_options_init(
+	git_midx_writer_options *opts,
+	unsigned int version)
+{
+	GIT_ASSERT_ARG(opts);
+
+	GIT_INIT_STRUCTURE_FROM_TEMPLATE(
+		opts, version, git_midx_writer_options,
+		GIT_MIDX_WRITER_OPTIONS_INIT);
+	return 0;
+}
+
 int git_midx_writer_new(
 	git_midx_writer **out,
-	const char *pack_dir
-#ifdef GIT_EXPERIMENTAL_SHA256
-	, git_midx_writer_options *opts
-#endif
+	const char *pack_dir,
+	git_midx_writer_options *opts
 		)
 {
 	git_midx_writer *w;
@@ -520,16 +541,12 @@ int git_midx_writer_new(
 
 	GIT_ASSERT_ARG(out && pack_dir);
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 	GIT_ERROR_CHECK_VERSION(opts,
 		GIT_MIDX_WRITER_OPTIONS_VERSION,
 		"git_midx_writer_options");
 
 	oid_type = opts && opts->oid_type ? opts->oid_type : GIT_OID_DEFAULT;
 	GIT_ASSERT_ARG(git_oid_type_is_valid(oid_type));
-#else
-	oid_type = GIT_OID_SHA1;
-#endif
 
 	w = git__calloc(1, sizeof(git_midx_writer));
 	GIT_ERROR_CHECK_ALLOC(w);
@@ -704,7 +721,7 @@ static int midx_write(
 
 	hdr.signature = htonl(MIDX_SIGNATURE);
 	hdr.version = MIDX_VERSION;
-	hdr.object_id_version = MIDX_OBJECT_ID_VERSION;
+	hdr.object_id_version = (uint8_t)w->oid_type;
 	hdr.base_midx_files = 0;
 
 	hash_cb_data.write_cb = write_cb;

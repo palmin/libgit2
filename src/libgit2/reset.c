@@ -151,12 +151,12 @@ static int reset(
 		/* overwrite working directory with the new tree */
 		opts.checkout_strategy = GIT_CHECKOUT_FORCE;
 
-		if ((error = git_checkout_tree(repo, (git_object *)tree, &opts)) < 0)
+		if ((error = git_checkout_tree(repo, (git_object *)tree, &opts)) != 0)
 			goto cleanup;
 	}
 
 	/* move HEAD to the new target */
-	if ((error = git_reference__update_terminal(repo, GIT_HEAD_FILE,
+	if ((error = git_reference__update_terminal(repo, GIT_HEAD_REF,
 		git_object_id(commit), NULL, git_str_cstr(&log_message))) < 0)
 		goto cleanup;
 

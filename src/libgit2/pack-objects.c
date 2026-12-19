@@ -117,8 +117,9 @@ static int packbuilder_config(git_packbuilder *pb)
 		   GIT_PACK_DELTA_CACHE_SIZE);
 	config_get("pack.deltaCacheLimit", pb->cache_max_small_delta_size,
 		   GIT_PACK_DELTA_CACHE_LIMIT);
-	config_get("pack.deltaCacheSize", pb->big_file_threshold,
+	config_get("core.bigFileThreshold", pb->big_file_threshold,
 		   GIT_PACK_BIG_FILE_THRESHOLD);
+	config_get("pack.window", pb->window_size, GIT_PACK_WINDOW);
 	config_get("pack.windowMemory", pb->window_memory_limit, 0);
 
 #undef config_get
@@ -266,7 +267,7 @@ int git_packbuilder_insert(git_packbuilder *pb, const git_oid *oid,
 
 			ret = pb->progress_cb(
 				GIT_PACKBUILDER_ADDING_OBJECTS,
-				pb->nr_objects, 0, pb->progress_cb_payload);
+				pb->nr_objects, 0, pb->payload);
 
 			if (ret)
 				return git_error_set_after_callback(ret);
@@ -474,7 +475,7 @@ static int copy_object(
 	oid_size = git_oid_size(pb->oid_type);
 
 	if (po->delta) {
-		type = GIT_OBJECT_REF_DELTA;
+		type = GIT_PACKFILE_REF_DELTA;
 		size = po->delta_size;
 		p = po->reuse_pack;
 		offset = po->reuse_offset;
@@ -594,7 +595,7 @@ static int write_object(
 				goto done;
 
 		data_len = po->delta_size;
-		type = GIT_OBJECT_REF_DELTA;
+		type = GIT_PACKFILE_REF_DELTA;
 	} else {
 		if ((error = git_odb_read(&obj, pb->odb, &po->id)) < 0)
 			goto done;
@@ -610,7 +611,7 @@ static int write_object(
 	    (error = git_hash_update(&pb->ctx, hdr, hdr_len)) < 0)
 		goto done;
 
-	if (type == GIT_OBJECT_REF_DELTA) {
+	if (type == GIT_PACKFILE_REF_DELTA) {
 		if ((error = write_cb(po->delta->id.id, oid_size, cb_data)) < 0 ||
 		    (error = git_hash_update(&pb->ctx, po->delta->id.id, oid_size)) < 0)
 			goto done;
@@ -1025,6 +1026,8 @@ static int write_pack(git_packbuilder *pb,
 		pb->nr_remaining -= pb->nr_written;
 	} while (pb->nr_remaining && i < pb->nr_objects);
 
+	memset(&entry_oid, 0, sizeof(git_oid));
+
 	if ((error = git_hash_final(entry_oid.id, &pb->ctx)) < 0)
 		goto done;
 
@@ -1297,7 +1300,7 @@ static int report_delta_progress(
 
 			ret = pb->progress_cb(
 				GIT_PACKBUILDER_DELTAFICATION,
-				count, pb->nr_objects, pb->progress_cb_payload);
+				count, pb->nr_objects, pb->payload);
 
 			if (ret) {
 				pb->failure = ret;
@@ -1983,7 +1986,7 @@ static int reuse_deltas(git_packbuilder *pb)
 			continue;
 		}
 
-		if (type != GIT_OBJECT_OFS_DELTA && type != GIT_OBJECT_REF_DELTA) {
+		if (type != GIT_PACKFILE_OFS_DELTA && type != GIT_PACKFILE_REF_DELTA) {
 			if (pb->copy_compressed && type == po->type && size == po->size) {
 				po->whole_pack = locations[i].p;
 				po->whole_offset = data_offset;
@@ -2110,7 +2113,7 @@ int git_packbuilder__prepare(git_packbuilder *pb)
 	size_t i, n = 0;
 	int error;
 
-	if (pb->nr_objects == 0 || pb->done)
+	if (pb->nr_objects == 0 || pb->done || pb->window_size == 0)
 		return 0; /* nothing to do */
 
 	/* this also finds where objects are stored whole, for copying them */
@@ -2123,7 +2126,7 @@ int git_packbuilder__prepare(git_packbuilder *pb)
 	 * at least report that we are in the deltafication stage
 	 */
 	if (pb->progress_cb) {
-		if ((error = pb->progress_cb(GIT_PACKBUILDER_DELTAFICATION, 0, pb->nr_objects, pb->progress_cb_payload)) < 0)
+		if ((error = pb->progress_cb(GIT_PACKBUILDER_DELTAFICATION, 0, pb->nr_objects, pb->payload)) < 0)
 			return git_error_set_after_callback(error);
 	}
 
@@ -2154,7 +2157,7 @@ int git_packbuilder__prepare(git_packbuilder *pb)
 	if (n > 1) {
 		git__tsort((void **)delta_list, n, type_size_sort);
 		if ((error = ll_find_deltas(pb, delta_list, n,
-				   GIT_PACK_WINDOW + 1,
+				   pb->window_size + 1,
 				   GIT_PACK_DEPTH)) < 0) {
 			git__free(delta_list);
 			return error;
@@ -2370,7 +2373,7 @@ static int write_pack_and_index(
 		goto done;
 
 #ifndef GIT_DEPRECATE_HARD
-	if ((error = git_oid__fromraw(&pb->pack_oid, w.checksum, pb->oid_type)) < 0)
+	if ((error = git_oid_from_raw(&pb->pack_oid, w.checksum, pb->oid_type)) < 0)
 		goto done;
 #endif
 
@@ -2398,7 +2401,7 @@ int git_packbuilder_write(
 	const char *path,
 	unsigned int mode,
 	git_indexer_progress_cb progress_cb,
-	void *progress_cb_payload)
+	void *payload)
 {
 	int error = -1;
 	git_str object_path = GIT_STR_INIT;
@@ -2419,22 +2422,18 @@ int git_packbuilder_write(
 	}
 
 	if (pb->index_from_ids) {
-		error = write_pack_and_index(pb, path, mode, progress_cb, progress_cb_payload);
+		error = write_pack_and_index(pb, path, mode, progress_cb, payload);
 		goto cleanup;
 	}
 
 	opts.progress_cb = progress_cb;
-	opts.progress_cb_payload = progress_cb_payload;
+	opts.payload = payload;
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 	opts.mode = mode;
 	opts.odb = pb->odb;
 	opts.oid_type = pb->oid_type;
 
 	error = git_indexer_new(&indexer, path, &opts);
-#else
-	error = git_indexer_new(&indexer, path, mode, pb->odb, &opts);
-#endif
 
 	if (error < 0)
 		goto cleanup;
@@ -2809,13 +2808,13 @@ int git_packbuilder_insert_walk(git_packbuilder *pb, git_revwalk *walk)
 	return error;
 }
 
-int git_packbuilder_set_callbacks(git_packbuilder *pb, git_packbuilder_progress progress_cb, void *progress_cb_payload)
+int git_packbuilder_set_callbacks(git_packbuilder *pb, git_packbuilder_progress progress_cb, void *payload)
 {
 	if (!pb)
 		return -1;
 
 	pb->progress_cb = progress_cb;
-	pb->progress_cb_payload = progress_cb_payload;
+	pb->payload = payload;
 
 	return 0;
 }

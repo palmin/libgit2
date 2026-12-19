@@ -490,7 +490,7 @@ void test_checkout_index__can_notify_of_skipped_files(void)
 		GIT_CHECKOUT_ALLOW_CONFLICTS;
 	opts.notify_flags = GIT_CHECKOUT_NOTIFY_CONFLICT;
 	opts.notify_cb = test_checkout_notify_cb;
-	opts.notify_payload = &data;
+	opts.payload = &data;
 
 	cl_git_pass(git_checkout_index(g_repo, NULL, &opts));
 }
@@ -529,16 +529,17 @@ void test_checkout_index__wont_notify_of_expected_line_ending_changes(void)
 		GIT_CHECKOUT_ALLOW_CONFLICTS;
 	opts.notify_flags = GIT_CHECKOUT_NOTIFY_CONFLICT;
 	opts.notify_cb = dont_notify_cb;
-	opts.notify_payload = NULL;
+	opts.payload = NULL;
 
 	cl_git_pass(git_checkout_index(g_repo, NULL, &opts));
 }
 
-static void checkout_progress_counter(
+static int checkout_progress_counter(
 	const char *path, size_t cur, size_t tot, void *payload)
 {
 	GIT_UNUSED(path); GIT_UNUSED(cur); GIT_UNUSED(tot);
 	(*(int *)payload)++;
+	return 0;
 }
 
 void test_checkout_index__calls_progress_callback(void)
@@ -548,7 +549,7 @@ void test_checkout_index__calls_progress_callback(void)
 
 	opts.checkout_strategy = GIT_CHECKOUT_RECREATE_MISSING;
 	opts.progress_cb = checkout_progress_counter;
-	opts.progress_payload = &calls;
+	opts.payload = &calls;
 
 	cl_git_pass(git_checkout_index(g_repo, NULL, &opts));
 	cl_assert(calls > 0);
@@ -689,7 +690,7 @@ void test_checkout_index__target_directory(void)
 
 	opts.notify_flags = GIT_CHECKOUT_NOTIFY_ALL;
 	opts.notify_cb = checkout_count_callback;
-	opts.notify_payload = &cts;
+	opts.payload = &cts;
 
 	/* create some files that *would* conflict if we were using the wd */
 	cl_git_mkfile("testrepo/README", "I'm in the way!\n");
@@ -732,7 +733,7 @@ void test_checkout_index__target_directory_from_bare(void)
 
 	opts.notify_flags = GIT_CHECKOUT_NOTIFY_ALL;
 	opts.notify_cb = checkout_count_callback;
-	opts.notify_payload = &cts;
+	opts.payload = &cts;
 
 	/* fail to checkout a bare repo */
 	cl_git_fail(git_checkout_index(g_repo, NULL, &opts));
@@ -788,15 +789,15 @@ static void add_conflict(git_index *index, const char *path)
 	entry.mode = 0100644;
 	entry.path = path;
 
-	git_oid__fromstr(&entry.id, "d427e0b2e138501a3d15cc376077a3631e15bd46", GIT_OID_SHA1);
+	git_oid_from_string(&entry.id, "d427e0b2e138501a3d15cc376077a3631e15bd46", GIT_OID_SHA1);
 	GIT_INDEX_ENTRY_STAGE_SET(&entry, 1);
 	cl_git_pass(git_index_add(index, &entry));
 
-	git_oid__fromstr(&entry.id, "4e886e602529caa9ab11d71f86634bd1b6e0de10", GIT_OID_SHA1);
+	git_oid_from_string(&entry.id, "4e886e602529caa9ab11d71f86634bd1b6e0de10", GIT_OID_SHA1);
 	GIT_INDEX_ENTRY_STAGE_SET(&entry, 2);
 	cl_git_pass(git_index_add(index, &entry));
 
-	git_oid__fromstr(&entry.id, "2bd0a343aeef7a2cf0d158478966a6e587ff3863", GIT_OID_SHA1);
+	git_oid_from_string(&entry.id, "2bd0a343aeef7a2cf0d158478966a6e587ff3863", GIT_OID_SHA1);
 	GIT_INDEX_ENTRY_STAGE_SET(&entry, 3);
 	cl_git_pass(git_index_add(index, &entry));
 }
@@ -830,8 +831,11 @@ void test_checkout_index__adding_conflict_removes_stage_0(void)
 {
 	git_index *new_index, *index;
 	git_checkout_options opts = GIT_CHECKOUT_OPTIONS_INIT;
+	git_index_options index_opts = GIT_INDEX_OPTIONS_INIT;
 
-	cl_git_pass(git_index__new(&new_index, GIT_OID_SHA1));
+	index_opts.oid_type = GIT_OID_SHA1;
+
+	cl_git_pass(git_index_new_ext(&new_index, &index_opts));
 
 	add_conflict(new_index, "new.txt");
 	cl_git_pass(git_checkout_index(g_repo, new_index, &opts));

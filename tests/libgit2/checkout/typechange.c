@@ -266,7 +266,7 @@ void test_checkout_typechange__checkout_with_conflicts(void)
 	opts.notify_flags =
 		GIT_CHECKOUT_NOTIFY_CONFLICT | GIT_CHECKOUT_NOTIFY_UNTRACKED;
 	opts.notify_cb = notify_counter;
-	opts.notify_payload = &cts;
+	opts.payload = &cts;
 
 	for (i = 0; g_typechange_oids[i] != NULL; ++i) {
 		cl_git_pass(git_revparse_single(&obj, g_repo, g_typechange_oids[i]));
@@ -319,7 +319,7 @@ void test_checkout_typechange__status_char(void)
 	git_diff_options diffopts = GIT_DIFF_OPTIONS_INIT;
 	char expected[8] = {'M', 'M', 'R', 'T', 'D', 'R', 'A', 'R'};
 
-	git_oid__fromstr(&oid, "9b19edf33a03a0c59cdfc113bfa5c06179bf9b1a", GIT_OID_SHA1);
+	git_oid_from_string(&oid, "9b19edf33a03a0c59cdfc113bfa5c06179bf9b1a", GIT_OID_SHA1);
 	cl_git_pass(git_commit_lookup(&commit, g_repo, &oid));
 	diffopts.flags |= GIT_DIFF_INCLUDE_TYPECHANGE;
 	cl_git_pass(git_diff__commit(&diff, g_repo, commit, &diffopts));

@@ -108,12 +108,7 @@ static int apply_buf(const char *patch, git_apply_location_t location, unsigned 
 
 	opts.flags = flags;
 
-#ifdef GIT_EXPERIMENTAL_SHA256
-	cl_git_pass(git_diff_from_buffer(&diff, patch, strlen(patch), NULL));
-#else
 	cl_git_pass(git_diff_from_buffer(&diff, patch, strlen(patch)));
-#endif
-
 	error = git_apply(repo, diff, location, &opts);
 	git_diff_free(diff);
 
@@ -513,12 +508,7 @@ static int apply_buf_skipping(
 
 	opts.delta_cb = skip_cb;
 
-#ifdef GIT_EXPERIMENTAL_SHA256
-	cl_git_pass(git_diff_from_buffer(&diff, patch, strlen(patch), NULL));
-#else
 	cl_git_pass(git_diff_from_buffer(&diff, patch, strlen(patch)));
-#endif
-
 	error = git_apply(repo, diff, location, &opts);
 	git_diff_free(diff);
 

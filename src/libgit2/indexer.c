@@ -62,7 +62,7 @@ struct git_indexer {
 	unsigned char checksum[GIT_HASH_MAX_SIZE];
 	char name[(GIT_HASH_MAX_SIZE * 2) + 1];
 	git_indexer_progress_cb progress_cb;
-	void *progress_payload;
+	void *payload;
 	char objbuf[8*1024];
 
 	/* OIDs referenced from pack objects. Used for verification. */
@@ -98,7 +98,7 @@ static int parse_header(struct git_pack_header *hdr, struct git_pack_file *pack)
 	int error;
 	git_map map;
 
-	if ((error = p_mmap(&map, sizeof(*hdr), GIT_PROT_READ, GIT_MAP_SHARED, pack->mwf.fd, 0)) < 0)
+	if ((error = p_mmap(&map, sizeof(*hdr), GIT_PROT_READ, GIT_MAP_PRIVATE, pack->mwf.fd, 0)) < 0)
 		return error;
 
 	memcpy(hdr, map.data, sizeof(*hdr));
@@ -145,10 +145,8 @@ GIT_INLINE(git_hash_algorithm_t) indexer_hash_algorithm(git_indexer *idx)
 	switch (idx->oid_type) {
 		case GIT_OID_SHA1:
 			return GIT_HASH_ALGORITHM_SHA1;
-#ifdef GIT_EXPERIMENTAL_SHA256
 		case GIT_OID_SHA256:
 			return GIT_HASH_ALGORITHM_SHA256;
-#endif
 	}
 
 	return GIT_HASH_ALGORITHM_NONE;
@@ -180,7 +178,13 @@ static int indexer_new(
 	idx->oid_type = oid_type ? oid_type : GIT_OID_DEFAULT;
 	idx->odb = odb;
 	idx->progress_cb = opts.progress_cb;
-	idx->progress_payload = opts.progress_cb_payload;
+
+	idx->payload =
+#ifndef GIT_DEPRECATE_HARD
+		opts.progress_cb_payload ? opts.progress_cb_payload :
+#endif
+		opts.payload;
+
 	idx->mode = mode ? mode : GIT_PACK_FILE_MODE;
 	git_str_init(&idx->entry_data, 0);
 
@@ -233,7 +237,6 @@ cleanup:
 	return -1;
 }
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 int git_indexer_new(
 	git_indexer **out,
 	const char *prefix,
@@ -247,17 +250,6 @@ int git_indexer_new(
 		opts ? opts->odb : NULL,
 		opts);
 }
-#else
-int git_indexer_new(
-	git_indexer **out,
-	const char *prefix,
-	unsigned int mode,
-	git_odb *odb,
-	git_indexer_options *opts)
-{
-	return indexer_new(out, prefix, GIT_OID_SHA1, mode, odb, opts);
-}
-#endif
 
 void git_indexer__set_fsync(git_indexer *idx, int do_fsync)
 {
@@ -320,9 +312,9 @@ static int advance_delta_offset(git_indexer *idx, git_object_t type)
 {
 	git_mwindow *w = NULL;
 
-	GIT_ASSERT_ARG(type == GIT_OBJECT_REF_DELTA || type == GIT_OBJECT_OFS_DELTA);
+	GIT_ASSERT_ARG(type == GIT_PACKFILE_REF_DELTA || type == GIT_PACKFILE_OFS_DELTA);
 
-	if (type == GIT_OBJECT_REF_DELTA) {
+	if (type == GIT_PACKFILE_REF_DELTA) {
 		idx->off += git_oid_size(idx->oid_type);
 	} else {
 		off64_t base_off;
@@ -491,14 +483,14 @@ static int store_object(git_indexer *idx)
 	pentry = git__calloc(1, sizeof(struct git_pack_entry));
 	GIT_ERROR_CHECK_ALLOC(pentry);
 
+	memset(&oid, 0, sizeof(git_oid));
+
 	if (git_hash_final(oid.id, &idx->hash_ctx)) {
 		git__free(pentry);
 		goto on_error;
 	}
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 	oid.type = idx->oid_type;
-#endif
 
 	entry_size = idx->off - entry_start;
 	if (entry_start > UINT31_MAX) {
@@ -598,6 +590,7 @@ static int save_entry(git_indexer *idx, struct entry *entry, struct git_pack_ent
 
 static int hash_and_save(git_indexer *idx, git_rawobj *obj, off64_t entry_start)
 {
+	git_object_id_options id_opts = GIT_OBJECT_ID_OPTIONS_INIT;
 	git_oid oid;
 	size_t entry_size;
 	struct entry *entry;
@@ -606,7 +599,10 @@ static int hash_and_save(git_indexer *idx, git_rawobj *obj, off64_t entry_start)
 	entry = git__calloc(1, sizeof(*entry));
 	GIT_ERROR_CHECK_ALLOC(entry);
 
-	if (git_odb__hashobj(&oid, obj, idx->oid_type) < 0) {
+	id_opts.object_type = obj->type;
+	id_opts.oid_type = idx->oid_type;
+
+	if (git_object_id_from_buffer(&oid, obj->data, obj->len, &id_opts) < 0) {
 		git_error_set(GIT_ERROR_INDEXER, "failed to hash object");
 		goto on_error;
 	}
@@ -635,7 +631,7 @@ static int do_progress_callback(git_indexer *idx, git_indexer_progress *stats)
 {
 	if (idx->progress_cb)
 		return git_error_set_after_callback_function(
-			idx->progress_cb(stats, idx->progress_payload),
+			idx->progress_cb(stats, idx->payload),
 			"indexer progress");
 	return 0;
 }
@@ -820,7 +816,7 @@ static int read_stream_object(git_indexer *idx, git_indexer_progress *stats)
 		git_hash_init(&idx->hash_ctx);
 		git_str_clear(&idx->entry_data);
 
-		if (type == GIT_OBJECT_REF_DELTA || type == GIT_OBJECT_OFS_DELTA) {
+		if (type == GIT_PACKFILE_REF_DELTA || type == GIT_PACKFILE_OFS_DELTA) {
 			error = advance_delta_offset(idx, type);
 			if (error == GIT_EBUFS) {
 				idx->off = entry_start;
@@ -1101,7 +1097,7 @@ static int fix_thin_pack(git_indexer *idx, git_indexer_progress *stats)
 		if (error < 0)
 			return error;
 
-		if (type == GIT_OBJECT_REF_DELTA) {
+		if (type == GIT_PACKFILE_REF_DELTA) {
 			found_ref_delta = 1;
 			break;
 		}
@@ -1119,7 +1115,7 @@ static int fix_thin_pack(git_indexer *idx, git_indexer_progress *stats)
 		return -1;
 	}
 
-	git_oid__fromraw(&base, base_info, idx->oid_type);
+	git_oid_from_raw(&base, base_info, idx->oid_type);
 	git_mwindow_close(&w);
 
 	if (has_entry(idx, &base))

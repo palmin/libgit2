@@ -94,7 +94,7 @@ static void assert_ref_equals(const char *name, const char *oid)
 	git_oid expected;
 
 	cl_git_pass(git_reference_lookup(&ref, g_repo, name));
-	cl_git_pass(git_oid__fromstr(&expected, oid,
+	cl_git_pass(git_oid_from_string(&expected, oid,
 		git_repository_oid_type(g_repo)));
 	cl_assert(git_oid_equal(&expected, git_reference_target(ref)));
 
@@ -142,7 +142,7 @@ void test_fetch_bundle__incremental_with_prerequisites(void)
 	assert_ref_equals("refs/remotes/origin/master",
 		"337b691ad579ebb288c6f0a8e066b4c0c9f3e7a4");
 
-	cl_git_pass(git_oid__fromstr(&id,
+	cl_git_pass(git_oid_from_string(&id,
 		"337b691ad579ebb288c6f0a8e066b4c0c9f3e7a4", GIT_OID_SHA1));
 	cl_git_pass(git_commit_lookup(&commit, g_repo, &id));
 	git_commit_free(commit);
@@ -196,9 +196,6 @@ void test_fetch_bundle__no_pack_fetch_skips_ingestion(void)
 
 void test_fetch_bundle__rejects_object_format_mismatch(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	git_fetch_options opts;
 
 	init_dest();
@@ -210,7 +207,6 @@ void test_fetch_bundle__rejects_object_format_mismatch(void)
 
 	cl_assert_equal_i(0, g_progress_calls);
 	assert_no_ref("refs/remotes/origin/master");
-#endif
 }
 
 /* write a bundle whose header is intact but whose pack is cut short */

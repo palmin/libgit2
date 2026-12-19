@@ -32,6 +32,9 @@ typedef struct {
 	git_vector pathspec;
 
 	uint32_t diffcaps;
+
+	/* the index to update with refreshed stat information, if any */
+	git_index *index;
 	bool index_updated;
 } git_diff_generated;
 
@@ -549,14 +552,6 @@ static int diff_generated_apply_options(
 		diff->base.new_src = tmp_src;
 	}
 
-	/* Unset UPDATE_INDEX unless diffing workdir and index */
-	if (DIFF_FLAG_IS_SET(diff, GIT_DIFF_UPDATE_INDEX) &&
-		(!(diff->base.old_src == GIT_ITERATOR_WORKDIR ||
-		   diff->base.new_src == GIT_ITERATOR_WORKDIR) ||
-		 !(diff->base.old_src == GIT_ITERATOR_INDEX ||
-		   diff->base.new_src == GIT_ITERATOR_INDEX)))
-		diff->base.opts.flags &= ~GIT_DIFF_UPDATE_INDEX;
-
 	/* if ignore_submodules not explicitly set, check diff config */
 	if (diff->base.opts.ignore_submodules <= 0) {
 		 git_config_entry *entry;
@@ -632,6 +627,7 @@ int git_diff__oid_for_entry(
 	uint16_t mode,
 	const git_oid *update_match)
 {
+	git_object_id_options id_opts = GIT_OBJECT_ID_OPTIONS_INIT;
 	git_diff_generated *diff;
 	git_str full_path = GIT_STR_INIT;
 	git_index_entry entry = *src;
@@ -642,6 +638,9 @@ int git_diff__oid_for_entry(
 	diff = (git_diff_generated *)d;
 
 	git_oid_clear(out, diff->base.opts.oid_type);
+
+	id_opts.object_type = GIT_OBJECT_BLOB;
+	id_opts.oid_type = diff->base.opts.oid_type;
 
 	if (git_repository_workdir_path(&full_path, diff->base.repo, entry.path) < 0)
 		return -1;
@@ -677,8 +676,8 @@ int git_diff__oid_for_entry(
 			git_error_clear();
 		}
 	} else if (S_ISLNK(mode)) {
-		error = git_odb__hashlink(out, full_path.ptr,
-			diff->base.opts.oid_type);
+		error = git_object_id_from_symlink(out, full_path.ptr,
+			&id_opts);
 		diff->base.perf.oid_calculations++;
 	} else if (!git__is_sizet(entry.file_size)) {
 		git_error_set(GIT_ERROR_NOMEMORY, "file size overflow (for 32-bits) on '%s'",
@@ -689,13 +688,14 @@ int git_diff__oid_for_entry(
 		GIT_FILTER_TO_ODB, GIT_FILTER_ALLOW_UNSAFE)))
 	{
 		int fd = git_futils_open_ro(full_path.ptr);
-		if (fd < 0)
+
+		id_opts.filters = fl;
+
+		if (fd < 0) {
 			error = fd;
-		else {
-			error = git_odb__hashfd_filtered(
-				out, fd, (size_t)entry.file_size,
-				GIT_OBJECT_BLOB, diff->base.opts.oid_type,
-				fl);
+		} else {
+			error = git_object_id_from_fd(out,
+				fd, (size_t)entry.file_size, &id_opts);
 			p_close(fd);
 			diff->base.perf.oid_calculations++;
 		}
@@ -704,20 +704,21 @@ int git_diff__oid_for_entry(
 	}
 
 	/* update index for entry if requested */
-	if (!error && update_match && git_oid_equal(out, update_match)) {
-		git_index *idx;
+	if (!error && update_match && diff->index &&
+	    git_oid_equal(out, update_match)) {
 		git_index_entry updated_entry;
 
 		memcpy(&updated_entry, &entry, sizeof(git_index_entry));
 		updated_entry.mode = mode;
 		git_oid_cpy(&updated_entry.id, out);
 
-		if (!(error = git_repository_index__weakptr(&idx,
-			diff->base.repo))) {
-			error = git_index_add(idx, &updated_entry);
+		if ((error = git_index_add(diff->index, &updated_entry)) == 0) {
 			diff->index_updated = true;
+		} else if (diff->base.opts.update_index == GIT_INDEX_UPDATE_BEST_EFFORT) {
+			git_error_clear();
+			error = 0;
 		}
- 	}
+	}
 
 	git_str_dispose(&full_path);
 	return error;
@@ -913,8 +914,7 @@ static int maybe_modified(
 	 */
 	if (modified_uncertain && git_oid_is_zero(&nitem->id)) {
 		const git_oid *update_check =
-			DIFF_FLAG_IS_SET(diff, GIT_DIFF_UPDATE_INDEX) && omode == nmode ?
-			&oitem->id : NULL;
+			diff->index && omode == nmode ? &oitem->id : NULL;
 
 		if ((error = git_diff__oid_for_entry(
 				&noid, &diff->base, nitem, nmode, update_check)) < 0)
@@ -1251,6 +1251,101 @@ static int handle_matched_item(
 	return error;
 }
 
+/*
+ * Determine whether (and how) this diff should update the stat
+ * information in the index, resolving the default behavior. This
+ * is only applicable to diffs between the index and the workdir.
+ */
+static int diff_setup_update_index(
+	git_diff_generated *diff,
+	git_iterator *old_iter,
+	git_iterator *new_iter)
+{
+	git_index_update_t mode = diff->base.opts.update_index;
+	git_iterator *index_iter = NULL;
+	git_index *index = NULL;
+
+	if ((int)mode < GIT_INDEX_UPDATE_DEFAULT ||
+	    (int)mode > GIT_INDEX_UPDATE_REQUIRED) {
+		git_error_set(GIT_ERROR_INVALID, "invalid update_index option");
+		return -1;
+	}
+
+#ifndef GIT_DEPRECATE_HARD
+	/* Support the deprecated `GIT_DIFF_UPDATE_INDEX` flag */
+	if ((diff->base.opts.flags & GIT_DIFF_UPDATE_INDEX) != 0) {
+		if (mode != GIT_INDEX_UPDATE_DEFAULT) {
+			git_error_set(GIT_ERROR_INVALID,
+				"GIT_DIFF_UPDATE_INDEX may not be combined with update_index");
+			return -1;
+		}
+
+		mode = GIT_INDEX_UPDATE_REQUIRED;
+		diff->base.opts.flags &= ~GIT_DIFF_UPDATE_INDEX;
+	}
+#endif
+
+	if (old_iter->type == GIT_ITERATOR_INDEX &&
+	    new_iter->type == GIT_ITERATOR_WORKDIR)
+		index_iter = old_iter;
+	else if (old_iter->type == GIT_ITERATOR_WORKDIR &&
+	         new_iter->type == GIT_ITERATOR_INDEX)
+		index_iter = new_iter;
+
+	if (index_iter == NULL ||
+	    (index = git_iterator_index(index_iter)) == NULL)
+		mode = GIT_INDEX_UPDATE_NONE;
+
+	if (mode == GIT_INDEX_UPDATE_DEFAULT)
+		mode = git_index__optional_locks_enabled(diff->base.repo) ?
+			GIT_INDEX_UPDATE_BEST_EFFORT :
+			GIT_INDEX_UPDATE_NONE;
+
+	/*
+	 * A best-effort update must not write an in-memory index, nor
+	 * write any changes that the caller made to the index and has
+	 * not yet saved.
+	 */
+	if (mode == GIT_INDEX_UPDATE_BEST_EFFORT &&
+	    (!git_index_path(index) || git_index_is_dirty(index)))
+		mode = GIT_INDEX_UPDATE_NONE;
+
+	diff->base.opts.update_index = mode;
+	diff->index = (mode == GIT_INDEX_UPDATE_NONE) ? NULL : index;
+
+	return 0;
+}
+
+static int diff_write_index(git_diff *d)
+{
+	git_diff_generated *diff = (git_diff_generated *)d;
+	git_index *index = diff->index;
+	int error;
+
+	diff->index = NULL;
+
+	if (!index || !diff->index_updated)
+		return 0;
+
+	if (diff->base.opts.update_index == GIT_INDEX_UPDATE_REQUIRED)
+		return git_index_write(index);
+
+	GIT_ASSERT(diff->base.opts.update_index == GIT_INDEX_UPDATE_BEST_EFFORT);
+
+	if ((error = git_index__write_if_unmodified(index)) < 0) {
+		/*
+		 * The index had no unsaved changes before this diff began;
+		 * the only in-memory changes are refreshed stat information
+		 * that does not change the index contents. Don't let them
+		 * look like unsaved changes to the caller.
+		 */
+		index->dirty = 0;
+		git_error_clear();
+	}
+
+	return 0;
+}
+
 int git_diff__from_iterators(
 	git_diff **out,
 	git_repository *repo,
@@ -1279,7 +1374,8 @@ int git_diff__from_iterators(
 	}
 
 	/* finish initialization */
-	if ((error = diff_generated_apply_options(diff, opts)) < 0)
+	if ((error = diff_generated_apply_options(diff, opts)) < 0 ||
+	    (error = diff_setup_update_index(diff, old_iter, new_iter)) < 0)
 		goto cleanup;
 
 	if ((error = iterator_current(&info.oitem, old_iter)) < 0 ||
@@ -1490,9 +1586,8 @@ int git_diff_index_to_workdir(
 	    (error = git_diff__from_iterators(&diff, repo, a, b, opts)) < 0)
 		goto out;
 
-	if ((diff->opts.flags & GIT_DIFF_UPDATE_INDEX) && ((git_diff_generated *)diff)->index_updated)
-		if ((error = git_index_write(index)) < 0)
-			goto out;
+	if ((error = diff_write_index(diff)) < 0)
+		goto out;
 
 	*out = diff;
 	diff = NULL;
@@ -1525,7 +1620,7 @@ int git_diff_tree_to_workdir(
 	*out = NULL;
 
 	if ((error = diff_prepare_iterator_opts(&prefix, &a_opts, 0,
-						&b_opts, GIT_ITERATOR_DONT_AUTOEXPAND, opts) < 0) ||
+						&b_opts, GIT_ITERATOR_DONT_AUTOEXPAND, opts)) < 0 ||
 	    (error = git_repository_index__weakptr(&index, repo)) < 0 ||
 	    (error = git_iterator_for_tree(&a, old_tree, &a_opts)) < 0 ||
 	    (error = git_iterator_for_workdir(&b, repo, index, old_tree, &b_opts)) < 0 ||
@@ -1597,7 +1692,7 @@ int git_diff_index_to_index(
 	*out = NULL;
 
 	if ((error = diff_prepare_iterator_opts(&prefix, &a_opts, GIT_ITERATOR_DONT_IGNORE_CASE,
-						&b_opts, GIT_ITERATOR_DONT_IGNORE_CASE, opts) < 0) ||
+						&b_opts, GIT_ITERATOR_DONT_IGNORE_CASE, opts)) < 0 ||
 	    (error = git_iterator_for_index(&a, repo, old_index, &a_opts)) < 0 ||
 	    (error = git_iterator_for_index(&b, repo, new_index, &b_opts)) < 0 ||
 	    (error = git_diff__from_iterators(&diff, repo, a, b, opts)) < 0)

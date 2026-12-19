@@ -182,7 +182,7 @@ static int parse_oid(
 	if (strlen(line) < hexsize)
 		goto invalid;
 
-	if (git_oid__fromstrn(out, line, hexsize, oid_type) < 0)
+	if (git_oid_from_prefix(out, line, hexsize, oid_type) < 0)
 		goto invalid;
 
 	*endptr = line + hexsize;

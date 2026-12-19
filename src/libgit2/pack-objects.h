@@ -107,6 +107,7 @@ struct git_packbuilder {
 	size_t cache_max_small_delta_size;
 	size_t big_file_threshold;
 	size_t window_memory_limit;
+	size_t window_size;
 
 	unsigned int nr_threads; /* nr of threads to use */
 
@@ -120,7 +121,7 @@ struct git_packbuilder {
 	struct pack_index_writer *index; /* while writing a pack and its index */
 
 	git_packbuilder_progress progress_cb;
-	void *progress_cb_payload;
+	void *payload;
 
 	/* the time progress was last reported, in millisecond ticks */
 	uint64_t last_progress_report_time;

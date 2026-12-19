@@ -22,13 +22,12 @@ void test_odb_oidtype__cleanup(void)
 	cl_fixture_cleanup("testrepo_256.git");
 }
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 static void open_odb(git_odb **out, const char *path, git_oid_t oid_type)
 {
 	git_odb_options opts = GIT_ODB_OPTIONS_INIT;
 
 	opts.oid_type = oid_type;
-	cl_git_pass(git_odb__open(out, path, &opts));
+	cl_git_pass(git_odb_open_ext(out, path, &opts));
 }
 
 static void assert_odb_rejects(git_odb *odb, const git_oid *id)
@@ -71,51 +70,41 @@ static void assert_odb_rejects(git_odb *odb, const git_oid *id)
 	cl_assert(obj == NULL);
 	cl_assert(stream == NULL);
 }
-#endif
 
 void test_odb_oidtype__sha256_id_in_sha1_odb(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	git_odb *odb;
 	git_oid id, matched;
 
 	open_odb(&odb, "testrepo.git/objects", GIT_OID_SHA1);
 
-	cl_git_pass(git_oid__fromstr(&matched, SHA1_ID, GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&matched, SHA1_ID, GIT_OID_SHA1));
 	cl_assert_equal_i(1, git_odb_exists(odb, &matched));
 
-	cl_git_pass(git_oid__fromstr(&id, SHA1_AS_SHA256_ID,
+	cl_git_pass(git_oid_from_string(&id, SHA1_AS_SHA256_ID,
 		GIT_OID_SHA256));
 	assert_odb_rejects(odb, &id);
 
 	git_odb_free(odb);
-#endif
 }
 
 void test_odb_oidtype__sha1_id_in_sha256_odb(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	git_odb *odb;
 	git_oid id, matched;
 
 	open_odb(&odb, "testrepo_256.git/objects", GIT_OID_SHA256);
 
-	cl_git_pass(git_oid__fromstr(&matched, SHA256_ID, GIT_OID_SHA256));
+	cl_git_pass(git_oid_from_string(&matched, SHA256_ID, GIT_OID_SHA256));
 	cl_assert_equal_i(1, git_odb_exists(odb, &matched));
 
-	cl_git_pass(git_oid__fromstr(&id, SHA256_AS_SHA1_ID,
+	cl_git_pass(git_oid_from_string(&id, SHA256_AS_SHA1_ID,
 		GIT_OID_SHA1));
 	assert_odb_rejects(odb, &id);
 
 	git_odb_free(odb);
-#endif
 }
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 static void assert_backend_rejects(git_odb_backend *be, const git_oid *id)
 {
 	git_odb_stream *stream = NULL;
@@ -155,9 +144,7 @@ static void assert_loose_rejects(
 
 	be->free(be);
 }
-#endif
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 static void assert_pack_rejects(
 	const char *path, git_oid_t oid_type, const git_oid *id)
 {
@@ -171,34 +158,25 @@ static void assert_pack_rejects(
 
 	be->free(be);
 }
-#endif
 
 void test_odb_oidtype__sha256_id_in_sha1_backends(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	git_oid id;
 
-	cl_git_pass(git_oid__fromstr(&id, SHA1_AS_SHA256_ID,
+	cl_git_pass(git_oid_from_string(&id, SHA1_AS_SHA256_ID,
 		GIT_OID_SHA256));
 
 	assert_loose_rejects("testrepo.git/objects", GIT_OID_SHA1, &id);
 	assert_pack_rejects("testrepo.git/objects", GIT_OID_SHA1, &id);
-#endif
 }
 
 void test_odb_oidtype__sha1_id_in_sha256_backends(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	git_oid id;
 
-	cl_git_pass(git_oid__fromstr(&id, SHA256_AS_SHA1_ID,
+	cl_git_pass(git_oid_from_string(&id, SHA256_AS_SHA1_ID,
 		GIT_OID_SHA1));
 
 	assert_loose_rejects("testrepo_256.git/objects", GIT_OID_SHA256, &id);
 	assert_pack_rejects("testrepo_256.git/objects", GIT_OID_SHA256, &id);
-#endif
 }

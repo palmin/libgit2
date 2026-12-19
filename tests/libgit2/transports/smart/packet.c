@@ -73,7 +73,7 @@ static void assert_ack_parses(const char *line, const char *expected_oid, enum g
 	git_oid oid;
 	git_pkt_parse_data pkt_parse_data = { 1, GIT_OID_SHA1 };
 
-	cl_git_pass(git_oid__fromstr(&oid, expected_oid, GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&oid, expected_oid, GIT_OID_SHA1));
 
 	cl_git_pass(git_pkt_parse_line((git_pkt **) &pkt, &endptr, line, linelen, &pkt_parse_data));
 	cl_assert_equal_i(pkt->type, GIT_PKT_ACK);
@@ -165,7 +165,7 @@ static void assert_ref_parses_(const char *line, size_t linelen, const char *exp
 	git_oid oid;
 	git_pkt_parse_data pkt_parse_data = { 0 };
 
-	cl_git_pass(git_oid__fromstr(&oid, expected_oid, GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&oid, expected_oid, GIT_OID_SHA1));
 
 	cl_git_pass(git_pkt_parse_line((git_pkt **) &pkt, &endptr, line, linelen, &pkt_parse_data));
 	cl_assert_equal_i(pkt->type, GIT_PKT_REF);
@@ -350,4 +350,127 @@ void test_transports_smart_packet__ref_pkt(void)
 	assert_ref_parses(
 		"00360000000000000000000000000000000000000000 HEAD HEAD",
 		"0000000000000000000000000000000000000000", "HEAD HEAD", NULL);
+}
+
+void test_transports_smart_packet__object_format_before_lf(void)
+{
+	assert_ref_parses(
+		"005E0000000000000000000000000000000000000000 refs/heads/main\0"
+		"report-status object-format=sha1\n",
+		"0000000000000000000000000000000000000000", "refs/heads/main",
+		"report-status object-format=sha1");
+}
+
+void test_transports_smart_packet__object_format_at_packet_boundary(void)
+{
+	const char line[] =
+		"00690000000000000000000000000000000000000000000000000000000000000000"
+		" refs/heads/main\0object-format=sha256"
+		"0000";
+	const char *endptr;
+	git_pkt *pkt;
+	git_pkt_parse_data pkt_parse_data = { 0 };
+
+	cl_git_pass(git_pkt_parse_line(
+		&pkt, &endptr, line, sizeof(line) - 1, &pkt_parse_data));
+	cl_assert_equal_i(GIT_PKT_REF, pkt->type);
+	cl_assert_equal_i(GIT_OID_SHA256, pkt_parse_data.oid_type);
+	cl_assert_equal_s("0000", endptr);
+
+	git_pkt_free(pkt);
+}
+
+void test_transports_smart_packet__rejects_unknown_object_format(void)
+{
+	const char line[] =
+		"00530000000000000000000000000000000000000000 refs/heads/master\0"
+		"object-format=bogus\0";
+	const char *endptr;
+	git_pkt *pkt;
+	git_pkt_parse_data pkt_parse_data = { 0 };
+	const git_error *error;
+
+	cl_git_fail(git_pkt_parse_line(
+		&pkt, &endptr, line, sizeof(line), &pkt_parse_data));
+	cl_assert((error = git_error_last()) != NULL);
+	cl_assert_equal_i(GIT_ERROR_INVALID, error->klass);
+	cl_assert_equal_s("unknown remote object format 'bogus'", error->message);
+}
+
+static void assert_shallow_parses(
+	const char *line, const char *expected_oid, git_pkt_type expected_type)
+{
+	size_t linelen = strlen(line) + 1;
+	const char *endptr;
+	git_pkt_shallow *pkt;
+	git_oid oid;
+	git_pkt_parse_data pkt_parse_data = { GIT_OID_SHA1, 1 };
+
+	cl_git_pass(git_oid_from_string(&oid, expected_oid, GIT_OID_SHA1));
+
+	cl_git_pass(git_pkt_parse_line((git_pkt **) &pkt, &endptr, line, linelen, &pkt_parse_data));
+	cl_assert_equal_i(pkt->type, expected_type);
+	cl_assert_equal_oid(&pkt->oid, &oid);
+
+	git_pkt_free((git_pkt *) pkt);
+}
+
+static void assert_shallow_fails(const char *line)
+{
+	size_t linelen = strlen(line) + 1;
+	const char *endptr;
+	git_pkt *pkt;
+	git_pkt_parse_data pkt_parse_data = { GIT_OID_SHA1, 1 };
+
+	cl_git_fail(git_pkt_parse_line(&pkt, &endptr, line, linelen, &pkt_parse_data));
+}
+
+/*
+ * The declared length is the only bound on the payload: the sideband push
+ * report hands us one that is allocated to exactly its length and is not
+ * terminated.  The line is copied into such a buffer here so that the
+ * "shallow" and "unshallow" dispatch cannot look past it.
+ */
+static void assert_dispatch_is_bounded(const char *line)
+{
+	size_t linelen = strlen(line);
+	const char *endptr;
+	const git_error *error;
+	git_pkt *pkt;
+	git_pkt_parse_data pkt_parse_data = { GIT_OID_SHA1, 1 };
+	char *exact;
+
+	cl_assert((exact = git__malloc(linelen)) != NULL);
+	memcpy(exact, line, linelen);
+
+	cl_git_fail(git_pkt_parse_line(&pkt, &endptr, exact, linelen, &pkt_parse_data));
+	cl_assert((error = git_error_last()) != NULL);
+	cl_assert_equal_s("error parsing REF pkt-line", error->message);
+
+	git__free(exact);
+}
+
+void test_transports_smart_packet__shallow_pkt(void)
+{
+	assert_shallow_parses("0034shallow 0000000000000000000000000000000000000000",
+			      "0000000000000000000000000000000000000000",
+			      GIT_PKT_SHALLOW);
+	assert_shallow_parses("0036unshallow 0000000000000000000000000000000000000000",
+			      "0000000000000000000000000000000000000000",
+			      GIT_PKT_UNSHALLOW);
+
+	assert_shallow_fails("000Bshallow ");
+	assert_shallow_fails("0033shallow 000000000000000000000000000000000000000");
+	assert_shallow_fails("000Eunshallow ");
+}
+
+void test_transports_smart_packet__shallow_pkt_does_not_read_past_line(void)
+{
+	/* the whole payload is a prefix of "shallow" and of "unshallow" */
+	assert_dispatch_is_bounded("0005s");
+	assert_dispatch_is_bounded("0005u");
+
+	/* the bytes that follow the line are not part of it */
+	assert_dispatch_is_bounded("0005shallow 0000000000000000000000000000000000000000");
+	assert_dispatch_is_bounded("0005unshallow 0000000000000000000000000000000000000000");
 }

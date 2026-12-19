@@ -52,7 +52,7 @@ void test_clone_bundle__self_contained_sha1(void)
 	git_reference_free(head);
 
 	/* the objects really arrived */
-	cl_git_pass(git_oid__fromstr(&expected,
+	cl_git_pass(git_oid_from_string(&expected,
 		"a65fedf39aefe402d3bb6e24df4d4f5fe4547750", GIT_OID_SHA1));
 	cl_git_pass(git_commit_lookup(&commit, g_repo, &expected));
 	git_commit_free(commit);
@@ -121,16 +121,13 @@ void test_clone_bundle__detached_head(void)
 	cl_assert_equal_i(1, git_repository_head_detached(g_repo));
 
 	cl_git_pass(git_reference_name_to_id(&head, g_repo, "HEAD"));
-	cl_git_pass(git_oid__fromstr(&expected,
+	cl_git_pass(git_oid_from_string(&expected,
 		"a65fedf39aefe402d3bb6e24df4d4f5fe4547750", GIT_OID_SHA1));
 	cl_assert(git_oid_equal(&expected, &head));
 }
 
 void test_clone_bundle__self_contained_sha256(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	git_reference *head;
 
 	clone_bundle("bundle/testrepo_256.bundle");
@@ -142,7 +139,6 @@ void test_clone_bundle__self_contained_sha256(void)
 	git_reference_free(head);
 
 	cl_assert(git_fs_path_exists("./bundle-clone/README"));
-#endif
 }
 
 /* an incremental bundle has prerequisites an empty repository lacks */

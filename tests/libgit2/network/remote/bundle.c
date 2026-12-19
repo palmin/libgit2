@@ -326,9 +326,6 @@ void test_network_remote_bundle__refs_remain_available_after_disconnect(void)
 
 void test_network_remote_bundle__reports_sha256_object_type(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	git_remote *remote;
 	git_oid_t oid_type;
 
@@ -338,7 +335,6 @@ void test_network_remote_bundle__reports_sha256_object_type(void)
 	cl_assert_equal_i(GIT_OID_SHA256, oid_type);
 
 	git_remote_free(remote);
-#endif
 }
 
 void test_network_remote_bundle__rejects_push(void)

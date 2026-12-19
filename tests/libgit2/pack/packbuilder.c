@@ -103,11 +103,7 @@ void test_pack_packbuilder__create_pack(void)
 
 	seed_packbuilder();
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 	cl_git_pass(git_indexer_new(&_indexer, ".", NULL));
-#else
-	cl_git_pass(git_indexer_new(&_indexer, ".", 0, NULL, NULL));
-#endif
 
 	cl_git_pass(git_packbuilder_foreach(_packbuilder, feed_indexer, &stats));
 	cl_git_pass(git_indexer_commit(_indexer, &stats));
@@ -159,12 +155,8 @@ static void write_and_verify(git_packbuilder *pb)
 	cl_git_pass(git_packbuilder_write(pb, ".", 0, NULL, NULL));
 	get_index_path(&idx, pb);
 
-	cl_git_pass(git_odb__new(&odb, NULL));
-#ifdef GIT_EXPERIMENTAL_SHA256
+	cl_git_pass(git_odb_new(&odb));
 	cl_git_pass(git_odb_backend_one_pack(&backend, idx.ptr, NULL));
-#else
-	cl_git_pass(git_odb_backend_one_pack(&backend, idx.ptr));
-#endif
 	cl_git_pass(git_odb_add_backend(odb, backend, 1));
 
 	for (i = 0; i < pb->nr_objects; i++) {
@@ -173,8 +165,12 @@ static void write_and_verify(git_packbuilder *pb)
 		git_oid hashed;
 
 		cl_git_pass(git_odb_read(&obj, odb, &po->id));
-		cl_git_pass(git_odb__hash(&hashed, git_odb_object_data(obj),
-			git_odb_object_size(obj), git_odb_object_type(obj), GIT_OID_SHA1));
+		git_object_id_options id_opts = GIT_OBJECT_ID_OPTIONS_INIT;
+
+		id_opts.object_type = git_odb_object_type(obj);
+		id_opts.oid_type = git_oid_type(&po->id);
+		cl_git_pass(git_object_id_from_buffer(&hashed, git_odb_object_data(obj),
+			git_odb_object_size(obj), &id_opts));
 		cl_assert_equal_oid(&po->id, &hashed);
 		git_odb_object_free(obj);
 	}
@@ -204,14 +200,9 @@ static void seed_every_object(void)
 	git_odb *odb;
 	git_odb_backend *backend;
 
-	cl_git_pass(git_odb__new(&odb, NULL));
-#ifdef GIT_EXPERIMENTAL_SHA256
+	cl_git_pass(git_odb_new(&odb));
 	cl_git_pass(git_odb_backend_one_pack(&backend,
 		"objects/pack/pack-a81e489679b7d3418f9ab594bda8ceb37dd4c695.idx", NULL));
-#else
-	cl_git_pass(git_odb_backend_one_pack(&backend,
-		"objects/pack/pack-a81e489679b7d3418f9ab594bda8ceb37dd4c695.idx"));
-#endif
 	cl_git_pass(git_odb_add_backend(odb, backend, 1));
 	cl_git_pass(git_odb_foreach(odb, insert_object, NULL));
 	git_odb_free(odb);
@@ -399,11 +390,7 @@ static void assert_indexer_writes_same_index(git_packbuilder *pb)
 	cl_git_pass(git_futils_readbuffer(&contents, pack.ptr));
 
 	cl_git_pass(p_mkdir("reindexed", 0777));
-#ifdef GIT_EXPERIMENTAL_SHA256
 	cl_git_pass(git_indexer_new(&indexer, "reindexed", NULL));
-#else
-	cl_git_pass(git_indexer_new(&indexer, "reindexed", 0, NULL, NULL));
-#endif
 	cl_git_pass(git_indexer_append(indexer, contents.ptr, contents.size, &stats));
 	cl_git_pass(git_indexer_commit(indexer, &stats));
 	cl_assert_equal_s(git_packbuilder_name(pb), git_indexer_name(indexer));
@@ -675,11 +662,7 @@ void test_pack_packbuilder__foreach(void)
 
 	seed_packbuilder();
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 	cl_git_pass(git_indexer_new(&idx, ".", NULL));
-#else
-	cl_git_pass(git_indexer_new(&idx, ".", 0, NULL, NULL));
-#endif
 
 	cl_git_pass(git_packbuilder_foreach(_packbuilder, foreach_cb, idx));
 	cl_git_pass(git_indexer_commit(idx, &_stats));
@@ -699,11 +682,7 @@ void test_pack_packbuilder__foreach_with_cancel(void)
 
 	seed_packbuilder();
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 	cl_git_pass(git_indexer_new(&idx, ".", NULL));
-#else
-	cl_git_pass(git_indexer_new(&idx, ".", 0, NULL, NULL));
-#endif
 
 	cl_git_fail_with(
 		git_packbuilder_foreach(_packbuilder, foreach_cancel_cb, idx), -1111);

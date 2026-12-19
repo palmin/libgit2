@@ -9,7 +9,7 @@
 #include "streams/openssl_legacy.h"
 #include "streams/openssl_dynamic.h"
 
-#ifdef GIT_OPENSSL
+#if defined(GIT_HTTPS_OPENSSL) || defined(GIT_HTTPS_OPENSSL_DYNAMIC)
 
 #include <ctype.h>
 
@@ -29,21 +29,32 @@
 # include <netinet/in.h>
 #endif
 
-#ifndef GIT_OPENSSL_DYNAMIC
+#ifndef GIT_HTTPS_OPENSSL_DYNAMIC
 # include <openssl/ssl.h>
 # include <openssl/err.h>
 # include <openssl/x509v3.h>
 # include <openssl/bio.h>
 #endif
 
+#ifdef GIT_HTTPS_APPLE_SECTRUST
+# include <CoreFoundation/CoreFoundation.h>
+# include <Security/Security.h>
+#endif
+
 extern char *git__ssl_ciphers;
 
 SSL_CTX *git__ssl_ctx;
 
-#define GIT_SSL_DEFAULT_CIPHERS "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384:DHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-SHA256:ECDHE-RSA-AES128-SHA256:ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA:ECDHE-ECDSA-AES256-SHA384:ECDHE-RSA-AES256-SHA384:ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA:DHE-RSA-AES128-SHA256:DHE-RSA-AES256-SHA256:AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA256:AES256-SHA256:AES128-SHA:AES256-SHA"
+#define GIT_SSL_DEFAULT_CIPHERS "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384:DHE-RSA-CHACHA20-POLY1305"
+
 
 static BIO_METHOD *git_stream_bio_method;
 static int init_bio_method(void);
+
+#ifdef GIT_HTTPS_APPLE_SECTRUST
+/* Whether the application chose where to find certificates */
+static bool custom_cert_locations;
+#endif
 
 /**
  * This function aims to clean-up the SSL context which
@@ -63,7 +74,7 @@ static void shutdown_ssl(void)
 }
 
 #ifdef VALGRIND
-# if !defined(GIT_OPENSSL_LEGACY) && !defined(GIT_OPENSSL_DYNAMIC)
+# if !defined(GIT_HTTPS_OPENSSL_LEGACY) && !defined(GIT_HTTPS_OPENSSL_DYNAMIC)
 
 static void *git_openssl_malloc(size_t bytes, const char *file, int line)
 {
@@ -85,7 +96,7 @@ static void git_openssl_free(void *mem, const char *file, int line)
 	GIT_UNUSED(line);
 	git__free(mem);
 }
-# else /* !GIT_OPENSSL_LEGACY && !GIT_OPENSSL_DYNAMIC */
+# else /* !GIT_HTTPS_OPENSSL_LEGACY && !GIT_HTTPS_OPENSSL_DYNAMIC */
 static void *git_openssl_malloc(size_t bytes)
 {
 	return git__calloc(1, bytes);
@@ -100,12 +111,15 @@ static void git_openssl_free(void *mem)
 {
 	git__free(mem);
 }
-# endif /* !GIT_OPENSSL_LEGACY && !GIT_OPENSSL_DYNAMIC */
+# endif /* !GIT_HTTPS_OPENSSL_LEGACY && !GIT_HTTPS_OPENSSL_DYNAMIC */
 #endif /* VALGRIND */
 
 static int openssl_init(void)
 {
-	long ssl_opts = SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3;
+	long ssl_opts = SSL_OP_NO_SSLv2 |
+	                SSL_OP_NO_SSLv3 |
+	                SSL_OP_NO_TLSv1 |
+	                SSL_OP_NO_TLSv1_1;
 	const char *ciphers = git__ssl_ciphers;
 #ifdef VALGRIND
 	static bool allocators_initialized = false;
@@ -133,10 +147,14 @@ static int openssl_init(void)
 
 	OPENSSL_init_ssl(0, NULL);
 
+#ifdef GIT_HTTPS_APPLE_SECTRUST
+	custom_cert_locations = false;
+#endif
+
 	/*
 	 * Despite the name SSLv23_method, this is actually a version-
 	 * flexible context, which honors the protocol versions
-	 * specified in `ssl_opts`. So we only support TLSv1.0 and
+	 * specified in `ssl_opts`. So we only support TLSv1.2 and
 	 * higher.
 	 */
 	if (!(git__ssl_ctx = SSL_CTX_new(SSLv23_method())))
@@ -177,7 +195,7 @@ bool openssl_initialized;
 
 int git_openssl_stream_global_init(void)
 {
-#ifndef GIT_OPENSSL_DYNAMIC
+#ifndef GIT_HTTPS_OPENSSL_DYNAMIC
 	return openssl_init();
 #else
 	if (git_mutex_init(&openssl_mutex) != 0)
@@ -189,7 +207,7 @@ int git_openssl_stream_global_init(void)
 
 static int openssl_ensure_initialized(void)
 {
-#ifdef GIT_OPENSSL_DYNAMIC
+#ifdef GIT_HTTPS_OPENSSL_DYNAMIC
 	int error = 0;
 
 	if (git_mutex_lock(&openssl_mutex) != 0)
@@ -210,7 +228,7 @@ static int openssl_ensure_initialized(void)
 #endif
 }
 
-#if !defined(GIT_OPENSSL_LEGACY) && !defined(GIT_OPENSSL_DYNAMIC)
+#if !defined(GIT_HTTPS_OPENSSL_LEGACY) && !defined(GIT_HTTPS_OPENSSL_DYNAMIC)
 int git_openssl_set_locking(void)
 {
 # ifdef GIT_THREADS
@@ -364,6 +382,111 @@ static bool check_host_name(const char *host, const char *name)
 	       git_net_hostname_matches_cert(host, name);
 }
 
+#ifdef GIT_HTTPS_APPLE_SECTRUST
+
+/*
+ * `SecTrustEvaluateWithError` replaced `SecTrustEvaluate`
+ * in macOS 10.14 and iOS 12.
+ */
+#if (defined(__MAC_OS_X_VERSION_MIN_REQUIRED) && \
+     __MAC_OS_X_VERSION_MIN_REQUIRED >= 101400) || \
+    (defined(__IPHONE_OS_VERSION_MIN_REQUIRED) && \
+     __IPHONE_OS_VERSION_MIN_REQUIRED >= 120000)
+# define GIT_SECTRUST_EVALUATE_WITH_ERROR 1
+#endif
+
+static bool sectrust_evaluate(SecTrustRef trust)
+{
+#ifdef GIT_SECTRUST_EVALUATE_WITH_ERROR
+	return SecTrustEvaluateWithError(trust, NULL);
+#else
+	SecTrustResultType result;
+
+	return SecTrustEvaluate(trust, &result) == noErr &&
+	       (result == kSecTrustResultProceed ||
+	        result == kSecTrustResultUnspecified);
+#endif
+}
+
+/* Ask the system whether it trusts the certificates that the server sent */
+static bool sectrust_trusts(SSL *ssl, const char *host)
+{
+	STACK_OF(X509) *chain = SSL_get_peer_cert_chain(ssl);
+	CFMutableArrayRef certs = NULL;
+	CFStringRef hostname = NULL;
+	SecPolicyRef policy = NULL;
+	SecTrustRef trust = NULL;
+	bool trusted = false;
+	int i;
+
+	if (sk_X509_num(chain) <= 0)
+		return false;
+
+	certs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+	hostname = CFStringCreateWithCString(NULL, host, kCFStringEncodingUTF8);
+
+	if (!certs || !hostname)
+		goto done;
+
+	for (i = 0; i < sk_X509_num(chain); i++) {
+		unsigned char *der = NULL;
+		int len = i2d_X509(sk_X509_value(chain, i), &der);
+		CFDataRef data;
+		SecCertificateRef cert;
+
+		if (len < 0)
+			goto done;
+
+		data = CFDataCreate(NULL, der, len);
+		OPENSSL_free(der);
+
+		cert = data ? SecCertificateCreateWithData(NULL, data) : NULL;
+
+		if (data)
+			CFRelease(data);
+
+		if (!cert)
+			goto done;
+
+		CFArrayAppendValue(certs, cert);
+		CFRelease(cert);
+	}
+
+	if ((policy = SecPolicyCreateSSL(true, hostname)) != NULL &&
+	    SecTrustCreateWithCertificates(certs, policy, &trust) == noErr)
+		trusted = sectrust_evaluate(trust);
+
+done:
+	if (trust)
+		CFRelease(trust);
+	if (policy)
+		CFRelease(policy);
+	if (hostname)
+		CFRelease(hostname);
+	if (certs)
+		CFRelease(certs);
+
+	return trusted;
+}
+
+#endif
+
+static bool chain_trusted(SSL *ssl, const char *host)
+{
+	if (SSL_get_verify_result(ssl) == X509_V_OK)
+		return true;
+
+#ifdef GIT_HTTPS_APPLE_SECTRUST
+	/* The application's certificate locations replace the system's */
+	if (!custom_cert_locations)
+		return sectrust_trusts(ssl, host);
+#else
+	GIT_UNUSED(host);
+#endif
+
+	return false;
+}
+
 static int verify_server_cert(SSL *ssl, const char *host)
 {
 	X509 *cert = NULL;
@@ -378,7 +501,7 @@ static int verify_server_cert(SSL *ssl, const char *host)
 	size_t addrlen = 0;
 	int i = -1, j, error = 0;
 
-	if (SSL_get_verify_result(ssl) != X509_V_OK) {
+	if (!chain_trusted(ssl, host)) {
 		git_error_set(GIT_ERROR_SSL, "the SSL certificate is invalid");
 		return GIT_ECERTIFICATE;
 	}
@@ -721,6 +844,11 @@ int git_openssl__set_cert_location(const char *file, const char *path)
 
 		return -1;
 	}
+
+#ifdef GIT_HTTPS_APPLE_SECTRUST
+	custom_cert_locations = true;
+#endif
+
 	return 0;
 }
 

@@ -1,6 +1,5 @@
 #include "clar_libgit2.h"
 #include "futils.h"
-#include "index.h"
 #include "git2/checkout.h"
 
 /*
@@ -34,7 +33,7 @@ static git_tree *create_tree(
 	git_tree *tree;
 	size_t i;
 
-	cl_git_pass(git_index__new(&index, GIT_OID_SHA1));
+	cl_git_pass(git_index_new_ext(&index, NULL));
 
 	for (i = 0; i < count; i++) {
 		memset(&entry, 0, sizeof(entry));
@@ -42,7 +41,7 @@ static git_tree *create_tree(
 		entry.mode = modes[i];
 
 		if (modes[i] == GIT_FILEMODE_COMMIT)
-			cl_git_pass(git_oid__fromstr(&entry.id,
+			cl_git_pass(git_oid_from_string(&entry.id,
 				"1111111111111111111111111111111111111111",
 				GIT_OID_SHA1));
 		else

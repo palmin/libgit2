@@ -24,28 +24,28 @@ void test_graph_commitgraph__parse(void)
 	cl_git_pass(git_commit_graph_file_open(&file, git_str_cstr(&commit_graph_path), GIT_OID_SHA1));
 	cl_assert_equal_i(git_commit_graph_file_needs_refresh(file, git_str_cstr(&commit_graph_path)), 0);
 
-	cl_git_pass(git_oid__fromstr(&id, "5001298e0c09ad9c34e4249bc5801c75e9754fa5", GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&id, "5001298e0c09ad9c34e4249bc5801c75e9754fa5", GIT_OID_SHA1));
 	cl_git_pass(git_commit_graph_entry_find(&e, file, &id, GIT_OID_SHA1_HEXSIZE));
 	cl_assert_equal_oid(&e.sha1, &id);
-	cl_git_pass(git_oid__fromstr(&id, "418382dff1ffb8bdfba833f4d8bbcde58b1e7f47", GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&id, "418382dff1ffb8bdfba833f4d8bbcde58b1e7f47", GIT_OID_SHA1));
 	cl_assert_equal_oid(&e.tree_oid, &id);
 	cl_assert_equal_i(e.generation, 1);
 	cl_assert_equal_i(e.commit_time, UINT64_C(1273610423));
 	cl_assert_equal_i(e.parent_count, 0);
 
-	cl_git_pass(git_oid__fromstr(&id, "be3563ae3f795b2b4353bcce3a527ad0a4f7f644", GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&id, "be3563ae3f795b2b4353bcce3a527ad0a4f7f644", GIT_OID_SHA1));
 	cl_git_pass(git_commit_graph_entry_find(&e, file, &id, GIT_OID_SHA1_HEXSIZE));
 	cl_assert_equal_oid(&e.sha1, &id);
 	cl_assert_equal_i(e.generation, 5);
 	cl_assert_equal_i(e.commit_time, UINT64_C(1274813907));
 	cl_assert_equal_i(e.parent_count, 2);
 
-	cl_git_pass(git_oid__fromstr(&id, "9fd738e8f7967c078dceed8190330fc8648ee56a", GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&id, "9fd738e8f7967c078dceed8190330fc8648ee56a", GIT_OID_SHA1));
 	cl_git_pass(git_commit_graph_entry_parent(&parent, file, &e, 0));
 	cl_assert_equal_oid(&parent.sha1, &id);
 	cl_assert_equal_i(parent.generation, 4);
 
-	cl_git_pass(git_oid__fromstr(&id, "c47800c7266a2be04c571c04d5a6614691ea99bd", GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&id, "c47800c7266a2be04c571c04d5a6614691ea99bd", GIT_OID_SHA1));
 	cl_git_pass(git_commit_graph_entry_parent(&parent, file, &e, 1));
 	cl_assert_equal_oid(&parent.sha1, &id);
 	cl_assert_equal_i(parent.generation, 3);
@@ -67,26 +67,26 @@ void test_graph_commitgraph__parse_octopus_merge(void)
 	cl_git_pass(git_str_joinpath(&commit_graph_path, git_repository_path(repo), "objects/info/commit-graph"));
 	cl_git_pass(git_commit_graph_file_open(&file, git_str_cstr(&commit_graph_path), GIT_OID_SHA1));
 
-	cl_git_pass(git_oid__fromstr(&id, "d71c24b3b113fd1d1909998c5bfe33b86a65ee03", GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&id, "d71c24b3b113fd1d1909998c5bfe33b86a65ee03", GIT_OID_SHA1));
 	cl_git_pass(git_commit_graph_entry_find(&e, file, &id, GIT_OID_SHA1_HEXSIZE));
 	cl_assert_equal_oid(&e.sha1, &id);
-	cl_git_pass(git_oid__fromstr(&id, "348f16ffaeb73f319a75cec5b16a0a47d2d5e27c", GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&id, "348f16ffaeb73f319a75cec5b16a0a47d2d5e27c", GIT_OID_SHA1));
 	cl_assert_equal_oid(&e.tree_oid, &id);
 	cl_assert_equal_i(e.generation, 7);
 	cl_assert_equal_i(e.commit_time, UINT64_C(1447083009));
 	cl_assert_equal_i(e.parent_count, 3);
 
-	cl_git_pass(git_oid__fromstr(&id, "ad2ace9e15f66b3d1138922e6ffdc3ea3f967fa6", GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&id, "ad2ace9e15f66b3d1138922e6ffdc3ea3f967fa6", GIT_OID_SHA1));
 	cl_git_pass(git_commit_graph_entry_parent(&parent, file, &e, 0));
 	cl_assert_equal_oid(&parent.sha1, &id);
 	cl_assert_equal_i(parent.generation, 6);
 
-	cl_git_pass(git_oid__fromstr(&id, "483065df53c0f4a02cdc6b2910b05d388fc17ffb", GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&id, "483065df53c0f4a02cdc6b2910b05d388fc17ffb", GIT_OID_SHA1));
 	cl_git_pass(git_commit_graph_entry_parent(&parent, file, &e, 1));
 	cl_assert_equal_oid(&parent.sha1, &id);
 	cl_assert_equal_i(parent.generation, 2);
 
-	cl_git_pass(git_oid__fromstr(&id, "815b5a1c80ca749d705c7aa0cb294a00cbedd340", GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&id, "815b5a1c80ca749d705c7aa0cb294a00cbedd340", GIT_OID_SHA1));
 	cl_git_pass(git_commit_graph_entry_parent(&parent, file, &e, 2));
 	cl_assert_equal_oid(&parent.sha1, &id);
 	cl_assert_equal_i(parent.generation, 6);
@@ -109,9 +109,7 @@ void test_graph_commitgraph__writer(void)
 
 	cl_git_pass(git_str_joinpath(&path, git_repository_path(repo), "objects/info"));
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 	opts.oid_type = GIT_OID_SHA1;
-#endif
 
 	cl_git_pass(git_commit_graph_writer_new(&w, git_str_cstr(&path), &opts));
 
@@ -136,25 +134,56 @@ void test_graph_commitgraph__writer(void)
 	git_repository_free(repo);
 }
 
+void test_graph_commitgraph__writer_sha256(void)
+{
+	git_repository *repo;
+	git_commit_graph_writer *w = NULL;
+	git_revwalk *walk;
+	git_commit_graph_writer_options opts = GIT_COMMIT_GRAPH_WRITER_OPTIONS_INIT;
+	git_commit_graph_open_options open_opts = GIT_COMMIT_GRAPH_OPEN_OPTIONS_INIT;
+	git_commit_graph *cgraph;
+	git_buf dump = GIT_BUF_INIT;
+
+	cl_fixture_sandbox("testrepo_256.git");
+	cl_git_pass(git_repository_open(&repo, "testrepo_256.git"));
+	cl_must_pass(p_mkdir("testrepo_256.git/objects/info", 0777));
+
+	opts.oid_type = GIT_OID_SHA256;
+	cl_git_pass(git_commit_graph_writer_new(&w, "testrepo_256.git/objects/info", &opts));
+
+	cl_git_pass(git_revwalk_new(&walk, repo));
+	cl_git_pass(git_revwalk_push_glob(walk, "refs/*"));
+	cl_git_pass(git_commit_graph_writer_add_revwalk(w, walk));
+	git_revwalk_free(walk);
+
+	cl_git_pass(git_commit_graph_writer_dump(&dump, w));
+	cl_assert_equal_i(2, (unsigned char)dump.ptr[5]);
+
+	cl_git_pass(git_commit_graph_writer_commit(w));
+
+	open_opts.oid_type = GIT_OID_SHA256;
+	cl_git_pass(git_commit_graph_open(&cgraph, "testrepo_256.git/objects", &open_opts));
+
+	git_commit_graph_free(cgraph);
+	git_buf_dispose(&dump);
+	git_commit_graph_writer_free(w);
+	git_repository_free(repo);
+	cl_fixture_cleanup("testrepo_256.git");
+}
+
 void test_graph_commitgraph__validate(void)
 {
 	git_repository *repo;
 	struct git_commit_graph *cgraph;
 	git_str objects_dir = GIT_STR_INIT;
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 	git_commit_graph_open_options opts = GIT_COMMIT_GRAPH_OPEN_OPTIONS_INIT;
-#endif
 
 	cl_git_pass(git_repository_open(&repo, cl_fixture("testrepo.git")));
 	cl_git_pass(git_str_joinpath(&objects_dir, git_repository_path(repo), "objects"));
 
 	/* git_commit_graph_open() calls git_commit_graph_validate() */
-#ifdef GIT_EXPERIMENTAL_SHA256
 	cl_git_pass(git_commit_graph_open(&cgraph, git_str_cstr(&objects_dir), &opts));
-#else
-	cl_git_pass(git_commit_graph_open(&cgraph, git_str_cstr(&objects_dir)));
-#endif
 
 	git_commit_graph_free(cgraph);
 	git_str_dispose(&objects_dir);
@@ -167,9 +196,7 @@ void test_graph_commitgraph__validate_corrupt(void)
 	struct git_commit_graph *cgraph;
 	int fd = -1;
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 	git_commit_graph_open_options opts = GIT_COMMIT_GRAPH_OPEN_OPTIONS_INIT;
-#endif
 
 	cl_fixture_sandbox("testrepo.git");
 	cl_git_pass(git_repository_open(&repo, cl_git_sandbox_path(1, "testrepo.git", NULL)));
@@ -181,19 +208,13 @@ void test_graph_commitgraph__validate_corrupt(void)
 	cl_must_pass(p_close(fd));
 
 	/* git_commit_graph_open() calls git_commit_graph_validate() */
-#ifdef GIT_EXPERIMENTAL_SHA256
 	cl_git_fail(git_commit_graph_open(&cgraph, cl_git_sandbox_path(1, "testrepo.git", "objects", NULL), &opts));
-#else
-	cl_git_fail(git_commit_graph_open(&cgraph, cl_git_sandbox_path(1, "testrepo.git", "objects", NULL)));
-#endif
 
 	git_commit_graph_free(cgraph);
 	git_repository_free(repo);
 
 	cl_fixture_cleanup("testrepo.git");
 }
-
-#ifdef GIT_EXPERIMENTAL_SHA256
 
 static git_repository *sha256_commit_graph_write(git_str *path)
 {
@@ -241,13 +262,8 @@ static void corrupt_byte(const char *path, off64_t offset)
 	cl_must_pass(p_close(fd));
 }
 
-#endif
-
 void test_graph_commitgraph__sha256_roundtrip(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	git_repository *repo;
 	git_commit_graph_file *file;
 	git_commit_graph *cgraph;
@@ -271,7 +287,7 @@ void test_graph_commitgraph__sha256_roundtrip(void)
 	cl_assert_equal_i(0,
 		git_commit_graph_file_needs_refresh(file, path.ptr));
 
-	cl_git_pass(git_oid__fromstr(&id,
+	cl_git_pass(git_oid_from_string(&id,
 		"decaff3051968d1f3a2defd3d4a80ced03101555e1fd8913b3544026c0717d4f",
 		GIT_OID_SHA256));
 	cl_git_pass(git_commit_graph_entry_find(&e, file, &id,
@@ -293,10 +309,7 @@ void test_graph_commitgraph__sha256_roundtrip(void)
 	git_str_dispose(&contents);
 	git_str_dispose(&objects_dir);
 	git_str_dispose(&path);
-#endif
 }
-
-#ifdef GIT_EXPERIMENTAL_SHA256
 
 static void assert_sha256_validate_fails(off64_t offset)
 {
@@ -322,13 +335,8 @@ static void assert_sha256_validate_fails(off64_t offset)
 	cl_git_sandbox_cleanup();
 }
 
-#endif
-
 void test_graph_commitgraph__sha256_validate_corrupt(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	/* the end of the trailer, beyond the size of a SHA1 checksum */
 	assert_sha256_validate_fails(-5);
 
@@ -337,10 +345,7 @@ void test_graph_commitgraph__sha256_validate_corrupt(void)
 
 	/* the commit data, just before the trailer */
 	assert_sha256_validate_fails(-GIT_OID_SHA256_SIZE - 1);
-#endif
 }
-
-#ifdef GIT_EXPERIMENTAL_SHA256
 
 static void assert_sha256_parse_fails(
 	const unsigned char *data,
@@ -365,15 +370,10 @@ static void assert_sha256_parse_fails(
 	git__free(file);
 }
 
-#endif
-
 void test_graph_commitgraph__sha256_parse_truncated(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	unsigned char data[64] = {
-		'C', 'G', 'P', 'H', 1, 1, 1, 0,
+		'C', 'G', 'P', 'H', 1, 2, 1, 0,
 		'O', 'I', 'D', 'F', 0, 0, 0, 0, 0, 0, 0, 32,
 		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 	};
@@ -398,5 +398,63 @@ void test_graph_commitgraph__sha256_parse_truncated(void)
 
 	git_str_dispose(&contents);
 	git_str_dispose(&path);
-#endif
+}
+
+void test_graph_commitgraph__sha256(void)
+{
+	git_repository *repo;
+	git_revwalk *walk;
+	git_commit_graph_writer *writer;
+	git_commit_graph_writer_options opts = GIT_COMMIT_GRAPH_WRITER_OPTIONS_INIT;
+	git_commit_graph_file file = { { 0 } };
+	git_commit_graph_entry entry;
+	git_buf buf = GIT_BUF_INIT;
+	git_oid head;
+
+	cl_git_pass(git_repository_open(&repo, cl_fixture("testrepo_256.git")));
+	cl_git_pass(git_reference_name_to_id(&head, repo, "HEAD"));
+	cl_git_pass(git_revwalk_new(&walk, repo));
+	cl_git_pass(git_revwalk_push(walk, &head));
+
+	opts.oid_type = GIT_OID_SHA256;
+	cl_git_pass(git_commit_graph_writer_new(&writer, ".", &opts));
+	cl_git_pass(git_commit_graph_writer_add_revwalk(writer, walk));
+	cl_git_pass(git_commit_graph_writer_dump(&buf, writer));
+	git_commit_graph_writer_free(writer);
+	git_revwalk_free(walk);
+	git_repository_free(repo);
+
+	/* The sixth byte identifies the hash algorithm, not the file version. */
+	cl_assert(buf.size > GIT_HASH_SHA256_SIZE);
+	cl_assert_equal_i(2, buf.ptr[5]);
+
+	file.oid_type = GIT_OID_SHA256;
+	cl_git_pass(git_commit_graph_file_parse(&file, (unsigned char *)buf.ptr, buf.size));
+	cl_assert_equal_i(0, memcmp(file.checksum,
+		buf.ptr + buf.size - GIT_HASH_SHA256_SIZE, GIT_HASH_SHA256_SIZE));
+	cl_git_pass(git_commit_graph_entry_find(&entry, &file, &head, GIT_OID_SHA256_HEXSIZE));
+	cl_assert_equal_oid(&head, &entry.sha1);
+
+	git_buf_dispose(&buf);
+}
+
+void test_graph_commitgraph__writer_add_index_file_sha256(void)
+{
+	git_repository *repo;
+	git_commit_graph_writer *w = NULL;
+	git_commit_graph_writer_options opts = GIT_COMMIT_GRAPH_WRITER_OPTIONS_INIT;
+	git_str path = GIT_STR_INIT;
+
+	cl_git_pass(git_repository_open(&repo, cl_fixture("testrepo_256.git")));
+
+	opts.oid_type = GIT_OID_SHA256;
+	cl_git_pass(git_commit_graph_writer_new(&w, "info", &opts));
+
+	cl_git_pass(git_str_joinpath(&path, git_repository_path(repo),
+		"objects/pack/pack-b87f1f214098b19ce092afb9ef6e7643653c03e7f91faa27b767e3eb8225f0f6.idx"));
+	cl_git_pass(git_commit_graph_writer_add_index_file(w, repo, git_str_cstr(&path)));
+
+	git_str_dispose(&path);
+	git_commit_graph_writer_free(w);
+	git_repository_free(repo);
 }

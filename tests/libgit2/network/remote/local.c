@@ -2,6 +2,7 @@
 #include "path.h"
 #include "posix.h"
 #include "git2/sys/repository.h"
+#include "repository.h"
 
 static git_repository *repo;
 static git_str file_path_buf = GIT_STR_INIT;
@@ -481,9 +482,6 @@ void test_network_remote_local__push_delete(void)
 
 void test_network_remote_local__sha256_oid_type(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	git_oid_t oid_type;
 
 	connect_to_local_repository(cl_fixture("testrepo_256.git"));
@@ -496,7 +494,6 @@ void test_network_remote_local__sha256_oid_type(void)
 	/* oid_type remains available after disconnect */
 	cl_git_pass(git_remote_oid_type(&oid_type, remote));
 	cl_assert_equal_i(GIT_OID_SHA256, oid_type);
-#endif
 }
 
 #define SHA1_MISMATCH_MESSAGE \
@@ -506,9 +503,6 @@ void test_network_remote_local__sha256_oid_type(void)
 
 void test_network_remote_local__sha256_remote_can_be_listed(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	const git_remote_head **refs;
 	size_t refs_len;
 
@@ -517,14 +511,10 @@ void test_network_remote_local__sha256_remote_can_be_listed(void)
 	cl_git_pass(git_remote_ls(&refs, &refs_len, remote));
 	cl_assert(refs_len > 0);
 	cl_assert_equal_i(GIT_OID_SHA256, git_oid_type(&refs[0]->oid));
-#endif
 }
 
 void test_network_remote_local__sha256_remote_can_be_listed_detached(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	const git_remote_head **refs;
 	size_t refs_len;
 
@@ -539,26 +529,18 @@ void test_network_remote_local__sha256_remote_can_be_listed_detached(void)
 	cl_git_pass(git_remote_ls(&refs, &refs_len, remote));
 	cl_assert(refs_len > 0);
 	cl_assert_equal_i(GIT_OID_SHA256, git_oid_type(&refs[0]->oid));
-#endif
 }
 
 void test_network_remote_local__fetch_from_sha256_remote_fails(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	connect_to_local_repository(cl_fixture("testrepo_256.git"));
 
 	cl_git_fail(git_remote_fetch(remote, NULL, NULL, NULL));
 	cl_assert_equal_s(SHA1_MISMATCH_MESSAGE, git_error_last()->message);
-#endif
 }
 
 void test_network_remote_local__push_to_sha256_remote_fails(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	char *refspec_strings[] = {
 		"master:master",
 	};
@@ -595,14 +577,10 @@ void test_network_remote_local__push_to_sha256_remote_fails(void)
 	git_reference_free(ref);
 	git_repository_free(remoterepo);
 	cl_fixture_cleanup("testrepo_256.git");
-#endif
 }
 
 void test_network_remote_local__push_from_sha256_to_sha1_remote_fails(void)
 {
-#ifndef GIT_EXPERIMENTAL_SHA256
-	cl_skip();
-#else
 	git_repository *repo256, *remoterepo;
 	git_remote *localremote;
 	git_reference *ref;
@@ -632,25 +610,17 @@ void test_network_remote_local__push_from_sha256_to_sha1_remote_fails(void)
 	git_repository_free(remoterepo);
 	cl_fixture_cleanup("testrepo_256.git");
 	cl_fixture_cleanup("testrepo.git");
-#endif
 }
 
 void test_network_remote_local__anonymous_remote_inmemory_repo(void)
 {
 	git_repository *inmemory;
 	git_remote *remote;
-
-#ifdef GIT_EXPERIMENTAL_SHA256
 	git_repository_new_options repo_opts = GIT_REPOSITORY_NEW_OPTIONS_INIT;
-#endif
 
 	git_str_sets(&file_path_buf, cl_git_path_url(cl_fixture("testrepo.git")));
 
-#ifdef GIT_EXPERIMENTAL_SHA256
-	cl_git_pass(git_repository_new(&inmemory, &repo_opts));
-#else
-	cl_git_pass(git_repository_new(&inmemory));
-#endif
+	cl_git_pass(git_repository_new_ext(&inmemory, &repo_opts));
 	cl_git_pass(git_remote_create_anonymous(&remote, inmemory, git_str_cstr(&file_path_buf)));
 	cl_git_pass(git_remote_connect(remote, GIT_DIRECTION_FETCH, NULL, NULL, NULL));
 	cl_assert(git_remote_connected(remote));

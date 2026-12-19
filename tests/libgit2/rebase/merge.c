@@ -42,13 +42,14 @@ void test_rebase_merge__next(void)
 	git_reference *branch_ref, *upstream_ref;
 	git_annotated_commit *branch_head, *upstream_head;
 	git_rebase_operation *rebase_operation;
-	git_status_list *status_list;
+	git_status *status_list;
+	git_status_options status_opts = GIT_STATUS_OPTIONS_INIT;
 	const git_status_entry *status_entry;
 	git_oid pick_id, file1_id;
 	git_oid master_id, beef_id;
 
-	git_oid__fromstr(&master_id, "efad0b11c47cb2f0220cbd6f5b0f93bb99064b00", GIT_OID_SHA1);
-	git_oid__fromstr(&beef_id, "b146bd7608eac53d9bf9e1a6963543588b555c64", GIT_OID_SHA1);
+	git_oid_from_string(&master_id, "efad0b11c47cb2f0220cbd6f5b0f93bb99064b00", GIT_OID_SHA1);
+	git_oid_from_string(&beef_id, "b146bd7608eac53d9bf9e1a6963543588b555c64", GIT_OID_SHA1);
 
 	cl_git_pass(git_reference_lookup(&branch_ref, repo, "refs/heads/beef"));
 	cl_git_pass(git_reference_lookup(&upstream_ref, repo, "refs/heads/master"));
@@ -66,23 +67,25 @@ void test_rebase_merge__next(void)
 
 	cl_git_pass(git_rebase_next(&rebase_operation, rebase));
 
-	git_oid__fromstr(&pick_id, "da9c51a23d02d931a486f45ad18cda05cf5d2b94", GIT_OID_SHA1);
+	git_oid_from_string(&pick_id, "da9c51a23d02d931a486f45ad18cda05cf5d2b94", GIT_OID_SHA1);
 
 	cl_assert_equal_i(GIT_REBASE_OPERATION_PICK, rebase_operation->type);
 	cl_assert_equal_oid(&pick_id, &rebase_operation->id);
 	cl_assert_equal_file("da9c51a23d02d931a486f45ad18cda05cf5d2b94\n", 41, "rebase/.git/rebase-merge/current");
 	cl_assert_equal_file("1\n", 2, "rebase/.git/rebase-merge/msgnum");
 
-	cl_git_pass(git_status_list_new(&status_list, repo, NULL));
-	cl_assert_equal_i(1, git_status_list_entrycount(status_list));
+	status_opts.flags = GIT_STATUS_INCLUDE_IGNORED | GIT_STATUS_RECURSE_UNTRACKED_DIRS;
+
+	cl_git_pass(git_status_workdir(&status_list, repo, &status_opts));
+	cl_assert_equal_i(1, git_status_entrycount(status_list));
 	cl_assert(status_entry = git_status_byindex(status_list, 0));
 
 	cl_assert_equal_s("beef.txt", status_entry->head_to_index->new_file.path);
 
-	git_oid__fromstr(&file1_id, "8d95ea62e621f1d38d230d9e7d206e41096d76af", GIT_OID_SHA1);
+	git_oid_from_string(&file1_id, "8d95ea62e621f1d38d230d9e7d206e41096d76af", GIT_OID_SHA1);
 	cl_assert_equal_oid(&file1_id, &status_entry->head_to_index->new_file.id);
 
-	git_status_list_free(status_list);
+	git_status_free(status_list);
 	git_annotated_commit_free(branch_head);
 	git_annotated_commit_free(upstream_head);
 	git_reference_free(branch_ref);
@@ -96,7 +99,8 @@ void test_rebase_merge__next_with_conflicts(void)
 	git_reference *branch_ref, *upstream_ref;
 	git_annotated_commit *branch_head, *upstream_head;
 	git_rebase_operation *rebase_operation;
-	git_status_list *status_list;
+	git_status *status_list;
+	git_status_options status_opts = GIT_STATUS_OPTIONS_INIT;
 	const git_status_entry *status_entry;
 	git_oid pick_id, commit_id;
 
@@ -130,15 +134,17 @@ void test_rebase_merge__next_with_conflicts(void)
 
 	cl_git_pass(git_rebase_next(&rebase_operation, rebase));
 
-	git_oid__fromstr(&pick_id, "33f915f9e4dbd9f4b24430e48731a59b45b15500", GIT_OID_SHA1);
+	git_oid_from_string(&pick_id, "33f915f9e4dbd9f4b24430e48731a59b45b15500", GIT_OID_SHA1);
 
 	cl_assert_equal_i(GIT_REBASE_OPERATION_PICK, rebase_operation->type);
 	cl_assert_equal_oid(&pick_id, &rebase_operation->id);
 	cl_assert_equal_file("33f915f9e4dbd9f4b24430e48731a59b45b15500\n", 41, "rebase/.git/rebase-merge/current");
 	cl_assert_equal_file("1\n", 2, "rebase/.git/rebase-merge/msgnum");
 
-	cl_git_pass(git_status_list_new(&status_list, repo, NULL));
-	cl_assert_equal_i(1, git_status_list_entrycount(status_list));
+	status_opts.flags = GIT_STATUS_INCLUDE_IGNORED | GIT_STATUS_RECURSE_UNTRACKED_DIRS;
+
+	cl_git_pass(git_status_workdir(&status_list, repo, &status_opts));
+	cl_assert_equal_i(1, git_status_entrycount(status_list));
 	cl_assert(status_entry = git_status_byindex(status_list, 0));
 
 	cl_assert_equal_s("asparagus.txt", status_entry->head_to_index->new_file.path);
@@ -147,7 +153,7 @@ void test_rebase_merge__next_with_conflicts(void)
 
 	cl_git_fail_with(GIT_EUNMERGED, git_rebase_commit(&commit_id, rebase, NULL, signature, NULL, NULL));
 
-	git_status_list_free(status_list);
+	git_status_free(status_list);
 	git_annotated_commit_free(branch_head);
 	git_annotated_commit_free(upstream_head);
 	git_reference_free(branch_ref);
@@ -231,11 +237,11 @@ void test_rebase_merge__commit(void)
 
 	cl_git_pass(git_commit_lookup(&commit, repo, &commit_id));
 
-	git_oid__fromstr(&parent_id, "efad0b11c47cb2f0220cbd6f5b0f93bb99064b00", GIT_OID_SHA1);
+	git_oid_from_string(&parent_id, "efad0b11c47cb2f0220cbd6f5b0f93bb99064b00", GIT_OID_SHA1);
 	cl_assert_equal_i(1, git_commit_parentcount(commit));
 	cl_assert_equal_oid(&parent_id, git_commit_parent_id(commit, 0));
 
-	git_oid__fromstr(&tree_id, "4461379789c777d2a6c1f2ee0e9d6c86731b9992", GIT_OID_SHA1);
+	git_oid_from_string(&tree_id, "4461379789c777d2a6c1f2ee0e9d6c86731b9992", GIT_OID_SHA1);
 	cl_assert_equal_oid(&tree_id, git_commit_tree_id(commit));
 
 	cl_assert_equal_s(NULL, git_commit_message_encoding(commit));
@@ -276,8 +282,8 @@ void test_rebase_merge__commit_with_id(void)
 	git_reflog *reflog;
 	const git_reflog_entry *reflog_entry;
 
-	cl_git_pass(git_oid__fromstr(&branch_id, "b146bd7608eac53d9bf9e1a6963543588b555c64", GIT_OID_SHA1));
-	cl_git_pass(git_oid__fromstr(&upstream_id, "efad0b11c47cb2f0220cbd6f5b0f93bb99064b00", GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&branch_id, "b146bd7608eac53d9bf9e1a6963543588b555c64", GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&upstream_id, "efad0b11c47cb2f0220cbd6f5b0f93bb99064b00", GIT_OID_SHA1));
 
 	cl_git_pass(git_annotated_commit_lookup(&branch_head, repo, &branch_id));
 	cl_git_pass(git_annotated_commit_lookup(&upstream_head, repo, &upstream_id));
@@ -290,11 +296,11 @@ void test_rebase_merge__commit_with_id(void)
 
 	cl_git_pass(git_commit_lookup(&commit, repo, &commit_id));
 
-	git_oid__fromstr(&parent_id, "efad0b11c47cb2f0220cbd6f5b0f93bb99064b00", GIT_OID_SHA1);
+	git_oid_from_string(&parent_id, "efad0b11c47cb2f0220cbd6f5b0f93bb99064b00", GIT_OID_SHA1);
 	cl_assert_equal_i(1, git_commit_parentcount(commit));
 	cl_assert_equal_oid(&parent_id, git_commit_parent_id(commit, 0));
 
-	git_oid__fromstr(&tree_id, "4461379789c777d2a6c1f2ee0e9d6c86731b9992", GIT_OID_SHA1);
+	git_oid_from_string(&tree_id, "4461379789c777d2a6c1f2ee0e9d6c86731b9992", GIT_OID_SHA1);
 	cl_assert_equal_oid(&tree_id, git_commit_tree_id(commit));
 
 	cl_assert_equal_s(NULL, git_commit_message_encoding(commit));
@@ -552,8 +558,8 @@ void test_rebase_merge__finish_with_ids(void)
 	const git_reflog_entry *reflog_entry;
 	int error;
 
-	cl_git_pass(git_oid__fromstr(&branch_id, "d616d97082eb7bb2dc6f180a7cca940993b7a56f", GIT_OID_SHA1));
-	cl_git_pass(git_oid__fromstr(&upstream_id, "f87d14a4a236582a0278a916340a793714256864", GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&branch_id, "d616d97082eb7bb2dc6f180a7cca940993b7a56f", GIT_OID_SHA1));
+	cl_git_pass(git_oid_from_string(&upstream_id, "f87d14a4a236582a0278a916340a793714256864", GIT_OID_SHA1));
 
 	cl_git_pass(git_annotated_commit_lookup(&branch_head, repo, &branch_id));
 	cl_git_pass(git_annotated_commit_lookup(&upstream_head, repo, &upstream_id));
@@ -628,7 +634,7 @@ void test_rebase_merge__no_common_ancestor(void)
 
 	cl_git_pass(git_rebase_finish(rebase, signature));
 
-	git_oid__fromstr(&expected_final_id, "71e7ee8d4fe7d8bf0d107355197e0a953dfdb7f3", GIT_OID_SHA1);
+	git_oid_from_string(&expected_final_id, "71e7ee8d4fe7d8bf0d107355197e0a953dfdb7f3", GIT_OID_SHA1);
 	cl_assert_equal_oid(&expected_final_id, &commit_id);
 
 	git_annotated_commit_free(branch_head);
@@ -730,7 +736,7 @@ void test_rebase_merge__copy_notes_disabled_in_config(void)
 	test_copy_note(NULL, 0);
 }
 
-static void rebase_checkout_progress_cb(
+static int rebase_checkout_progress_cb(
 	const char *path,
 	size_t completed_steps,
 	size_t total_steps,
@@ -743,6 +749,7 @@ static void rebase_checkout_progress_cb(
 	GIT_UNUSED(total_steps);
 
 	*called = 1;
+	return 0;
 }
 
 void test_rebase_merge__custom_checkout_options(void)
@@ -751,15 +758,11 @@ void test_rebase_merge__custom_checkout_options(void)
 	git_reference *branch_ref, *upstream_ref;
 	git_annotated_commit *branch_head, *upstream_head;
 	git_rebase_options rebase_options = GIT_REBASE_OPTIONS_INIT;
-	git_checkout_options checkout_options = GIT_CHECKOUT_OPTIONS_INIT;
 	git_rebase_operation *rebase_operation;
 	int called = 0;
 
-	checkout_options.progress_cb = rebase_checkout_progress_cb;
-	checkout_options.progress_payload = &called;
-
-	memcpy(&rebase_options.checkout_options, &checkout_options,
-		sizeof(git_checkout_options));
+	rebase_options.checkout_options.progress_cb = rebase_checkout_progress_cb;
+	rebase_options.checkout_options.payload = &called;
 
 	cl_git_pass(git_reference_lookup(&branch_ref, repo, "refs/heads/beef"));
 	cl_git_pass(git_reference_lookup(&upstream_ref, repo, "refs/heads/master"));
@@ -824,7 +827,7 @@ void test_rebase_merge__with_directories(void)
 	git_oid commit_id, tree_id;
 	git_commit *commit;
 
-	git_oid__fromstr(&tree_id, "a4d6d9c3d57308fd8e320cf2525bae8f1adafa57", GIT_OID_SHA1);
+	git_oid_from_string(&tree_id, "a4d6d9c3d57308fd8e320cf2525bae8f1adafa57", GIT_OID_SHA1);
 
 	cl_git_pass(git_reference_lookup(&branch_ref, repo, "refs/heads/deep_gravy"));
 	cl_git_pass(git_reference_lookup(&upstream_ref, repo, "refs/heads/veal"));

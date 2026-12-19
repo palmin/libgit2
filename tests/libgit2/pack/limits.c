@@ -25,13 +25,9 @@ void test_pack_limits__max_object_size(void)
 
 	cl_git_pass(git_futils_readbuffer(&pack, cl_fixture("delta_100mb.pack")));
 
-	cl_git_pass(git_libgit2_opts(GIT_OPT_SET_PACK_MAX_OBJECT_SIZE, 42 * 1024 * 1024));
+	cl_git_pass(git_libgit2_opts(GIT_OPT_SET_PACK_MAX_OBJECT_SIZE, (size_t)42 * 1024 * 1024));
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 	cl_git_pass(git_indexer_new(&idx, ".", &opts));
-#else
-	cl_git_pass(git_indexer_new(&idx, ".", 0, NULL, &opts));
-#endif
 
 	cl_git_pass(git_indexer_append(idx, pack.ptr, pack.size, &stats));
 	cl_git_fail(git_indexer_commit(idx, &stats));
@@ -61,20 +57,15 @@ void test_pack_limits__max_base_object_size(void)
 void test_pack_limits__max_base_object_size_indexer(void)
 {
 	git_indexer *idx;
-	git_indexer_progress stats = { 0 };
 	git_indexer_options opts = GIT_INDEXER_OPTIONS_INIT;
+	git_indexer_progress stats = { 0 };
 	git_str pack = GIT_STR_INIT;
 	int error;
 
 	cl_git_pass(git_futils_readbuffer(&pack, cl_fixture("testrepo/.gitted/objects/pack/pack-a81e489679b7d3418f9ab594bda8ceb37dd4c695.pack")));
 
 	cl_git_pass(git_libgit2_opts(GIT_OPT_SET_PACK_MAX_OBJECT_SIZE, 300));
-
-#ifdef GIT_EXPERIMENTAL_SHA256
 	cl_git_pass(git_indexer_new(&idx, ".", &opts));
-#else
-	cl_git_pass(git_indexer_new(&idx, ".", 0, NULL, &opts));
-#endif
 
 	error = git_indexer_append(idx, pack.ptr, pack.size, &stats);
 	if (!error)

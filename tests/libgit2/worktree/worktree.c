@@ -5,7 +5,6 @@
 #include "checkout.h"
 #include "repository.h"
 #include "worktree.h"
-#include "odb.h"
 #include "git2/sys/repository.h"
 
 #define COMMON_REPO "testrepo"
@@ -105,7 +104,7 @@ void test_worktree_worktree__lookup_without_git_directory(void)
 	git_repository *repo;
 	git_worktree *wt, *existing;
 
-	cl_git_pass(git_odb__new(&odb, NULL));
+	cl_git_pass(git_odb_new(&odb));
 	cl_git_pass(git_repository_wrap_odb(&repo, odb));
 	cl_git_pass(git_worktree_lookup(&existing, fixture.repo, WORKTREE_REPO));
 	wt = existing;
